@@ -2,6 +2,9 @@ import {
   generateEncryptionKey,
   encryptData,
   decryptData,
+  deriveKey,
+  wrapEncryptionKey,
+  unwrapEncryptionKey,
 } from './crypto.js';
 
 async function testEncryption() {
@@ -71,6 +74,59 @@ async function testEncryption() {
   }
 
   console.log('All encryption tests completed.');
+
+  // Test 7: Derive a wrapping key
+const salt = window.crypto.getRandomValues(new Uint8Array(16));
+
+const wrappingKey = await deriveKey(
+  'My test encryption passphrase',
+  salt
+);
+
+console.log('Derived key:', wrappingKey);
+console.log('Derived key type:', wrappingKey.type);
+
+console.assert(
+  wrappingKey instanceof CryptoKey,
+  'Test 7 failed: Key derivation failed.'
+);
+
+console.log('Test 7 passed: Wrapping key derived.');
+
+// Test 8: Wrap the encryption key
+const wrappedKey = await wrapEncryptionKey(key, wrappingKey);
+
+console.log('Wrapped key:', wrappedKey);
+
+console.assert(
+  wrappedKey.ciphertext,
+  'Test 8 failed: Key was not wrapped.'
+);
+
+console.log('Test 8 passed: Encryption key wrapped.');
+
+// Test 9: Unwrap the encryption key
+const recoveredKey = await unwrapEncryptionKey(wrappedKey, wrappingKey);
+
+const recoveredText = await decryptData(encrypted, recoveredKey);
+
+console.assert(
+    recoveredText === originalText,
+    'Test 9 failed: Unwrapped key could not decrypt the original text.'
+);
+
+console.log('Test 9 passed: Encryption key successfully unwrapped.');
+
+// Test 10: Attempt to unwrap with the wrong passphrase
+const wrongWrappingKey = await deriveKey('Wrong passphrase', salt);
+
+try {
+    await unwrapEncryptionKey(wrappedKey, wrongWrappingKey);
+
+    console.error('Test 10 failed: Wrong passphrase was accepted.');
+} catch (error) {
+    console.log('Test 10 passed: Wrong passphrase was rejected.');
+}
 }
 
 testEncryption().catch(console.error);
