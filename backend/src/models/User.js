@@ -8,6 +8,11 @@ const userSchema = new mongoose.Schema(
     usernameLower: { type: String, required: true, unique: true, index: true },
     // Never returned from queries unless explicitly selected with .select('+passwordHash')
     passwordHash: { type: String, required: true, select: false },
+
+    encryptionSalt: { type: String, default: null, select: false },
+  wrappedEncryptionKey: { type: String, default: null, select: false },
+  encryptionVersion: { type: Number, default: 1 },
+
   },
   { timestamps: true },
 );

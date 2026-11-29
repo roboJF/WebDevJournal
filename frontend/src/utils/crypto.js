@@ -21,7 +21,7 @@ function generateIV() {
     return cryptoAPI.getRandomValues(new Uint8Array(12));
 }
 
-function generateSalt() {
+export function generateSalt() {
   return cryptoAPI.getRandomValues(new Uint8Array(16));
 }
 
@@ -129,7 +129,8 @@ return encryptionKey;
 }
 
 
-function arrayBufferToBase64(buffer) {
+
+export function arrayBufferToBase64(buffer) {
     const bytes = new Uint8Array(buffer);
     let binary = '';
 
@@ -140,7 +141,7 @@ function arrayBufferToBase64(buffer) {
     return window.btoa(binary);
 }
 
-function base64ToArrayBuffer(base64) {
+ export function base64ToArrayBuffer(base64) {
     const binary = window.atob(base64);
     const bytes = new Uint8Array(binary.length);
 

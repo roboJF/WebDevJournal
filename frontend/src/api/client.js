@@ -45,4 +45,11 @@ export const api = {
   updateEntry: (id, entry) =>
     request(`/entries/${encodeURIComponent(id)}`, { method: 'PUT', body: entry }),
   deleteEntry: (id) => request(`/entries/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  saveEncryptionSetup: (encryptionSalt, wrappedEncryptionKey) =>
+  request('/auth/encryption', {
+    method: 'POST',
+    body: { encryptionSalt, wrappedEncryptionKey },
+  }),
+
+getEncryptionSetup: () => request('/auth/encryption'),
 };
