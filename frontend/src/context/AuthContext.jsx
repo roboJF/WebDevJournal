@@ -30,103 +30,104 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-    const setupEncryption = useCallback(async (passphrase) => {
-  const salt = generateSalt();
-  const wrappingKey = await deriveKey(passphrase, salt);
-  const newEncryptionKey = await generateEncryptionKey();
+  const setupEncryption = useCallback(async (passphrase) => {
+    const salt = generateSalt();
+    const wrappingKey = await deriveKey(passphrase, salt);
+    const newEncryptionKey = await generateEncryptionKey();
 
-  const wrappedKey = await wrapEncryptionKey(
-    newEncryptionKey,
-    wrappingKey
+    const wrappedKey = await wrapEncryptionKey(newEncryptionKey, wrappingKey);
+
+    await api.saveEncryptionSetup(arrayBufferToBase64(salt), JSON.stringify(wrappedKey));
+
+    setEncryptionKey(newEncryptionKey);
+    setEncryptionUnlocked(true);
+  }, []);
+
+  const unlockEncryption = useCallback(async (passphrase) => {
+    const setup = await api.getEncryptionSetup();
+
+    const salt = new Uint8Array(base64ToArrayBuffer(setup.encryptionSalt));
+
+    const wrappingKey = await deriveKey(passphrase, salt);
+
+    const wrappedKey = JSON.parse(setup.wrappedEncryptionKey);
+
+    const recoveredKey = await unwrapEncryptionKey(wrappedKey, wrappingKey);
+
+    setEncryptionKey(recoveredKey);
+    setEncryptionUnlocked(true);
+  }, []);
+
+  const unlockOrSetupEncryption = useCallback(
+    async (passphrase) => {
+      try {
+        await unlockEncryption(passphrase);
+      } catch (error) {
+        if (error.status !== 404) throw error;
+        await setupEncryption(passphrase);
+      }
+    },
+    [setupEncryption, unlockEncryption],
   );
 
-  await api.saveEncryptionSetup(
-    arrayBufferToBase64(salt),
-    JSON.stringify(wrappedKey)
+  const login = useCallback(
+    async (username, password) => {
+      const data = await api.login(username, password);
+
+      await unlockOrSetupEncryption(password);
+
+      setUser(data.user);
+    },
+    [unlockOrSetupEncryption],
   );
 
-  setEncryptionKey(newEncryptionKey);
-  setEncryptionUnlocked(true);
-}, []);
+  const register = useCallback(
+    async (username, password) => {
+      const data = await api.register(username, password);
 
-const unlockEncryption = useCallback(async (passphrase) => {
-  const setup = await api.getEncryptionSetup();
+      await setupEncryption(password);
 
-  const salt = new Uint8Array(
-    base64ToArrayBuffer(setup.encryptionSalt)
+      setUser(data.user);
+    },
+    [setupEncryption],
   );
 
-  const wrappingKey = await deriveKey(passphrase, salt);
-
-  const wrappedKey = JSON.parse(setup.wrappedEncryptionKey);
-
-  const recoveredKey = await unwrapEncryptionKey(
-    wrappedKey,
-    wrappingKey
-  );
-
-  setEncryptionKey(recoveredKey);
-  setEncryptionUnlocked(true);
-}, []);
-
-const login = useCallback(async (username, password) => {
-    const data = await api.login(username, password);
-
+  const logout = useCallback(async () => {
     try {
-        await unlockEncryption(password);
-    } catch (err) {
-        if (err.status === 404) {
-            await setupEncryption(password);
-        } else {
-            throw err;
-        }
+      await api.logout();
+    } finally {
+      setUser(null);
+      setEncryptionKey(null);
+      setEncryptionUnlocked(false);
     }
+  }, []);
 
-    setUser(data.user);
-}, [unlockEncryption, setupEncryption]);
-
-const register = useCallback(async (username, password) => {
-    const data = await api.register(username, password);
-
-    await setupEncryption(password);
-
-    setUser(data.user);
-}, [setupEncryption]);
-
-const logout = useCallback(async () => {
-  try {
-    await api.logout();
-  } finally {
-    setUser(null);
-    setEncryptionKey(null);
-    setEncryptionUnlocked(false);
-  }
-}, []);
-
-const value = useMemo(
-  () => ({
-    user,
-    loading,
-    login,
-    register,
-    logout,
-    encryptionKey,
-    encryptionUnlocked,
-    setupEncryption,
-    unlockEncryption,
-  }),
-  [
-    user,
-    loading,
-    login,
-    register,
-    logout,
-    encryptionKey,
-    encryptionUnlocked,
-    setupEncryption,
-    unlockEncryption,
-  ],
-);
+  const value = useMemo(
+    () => ({
+      user,
+      loading,
+      login,
+      register,
+      logout,
+      encryptionKey,
+      encryptionUnlocked,
+      setupEncryption,
+      unlockEncryption,
+      unlockOrSetupEncryption,
+    }),
+    [
+      user,
+      loading,
+      login,
+      register,
+      logout,
+      encryptionKey,
+      encryptionUnlocked,
+      setupEncryption,
+      unlockEncryption,
+      unlockOrSetupEncryption,
+    ],
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

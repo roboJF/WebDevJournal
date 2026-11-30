@@ -157,6 +157,17 @@ export const test = base.extend({
 
 export { expect };
 
+export async function unlockJournal(page, passphrase = 'test-password') {
+  await page.getByLabel('Password', { exact: true }).fill(passphrase);
+  await page.getByRole('button', { name: 'Unlock journal', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Unlock your journal' })).toHaveCount(0);
+}
+
+export async function gotoUnlocked(page, path) {
+  await page.goto(path);
+  await unlockJournal(page);
+}
+
 export async function fillEntryForm(
   page,
   {

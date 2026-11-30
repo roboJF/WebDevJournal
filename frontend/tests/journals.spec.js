@@ -1,11 +1,18 @@
-import { test, expect, savedEntry, fillEntryForm } from './helpers/fixtures.js';
+import {
+  test,
+  expect,
+  savedEntry,
+  fillEntryForm,
+  gotoUnlocked,
+  unlockJournal,
+} from './helpers/fixtures.js';
 
 test('previews show a short excerpt and open full plain-text entries with local modification time', async ({
   page,
   api,
 }) => {
   api.entries[0].content = `  A memory\n\n${'🌻'.repeat(170)} <b>plain text</b>`;
-  await page.goto('/');
+  await gotoUnlocked(page, '/');
   const preview = page.getByRole('link', { name: /A quiet morning/ });
   await expect(preview.locator('time')).toHaveText('October 14, 2026');
   // Nine characters of "A memory " plus 151 complete emoji, then an ellipsis.
@@ -19,7 +26,7 @@ test('previews show a short excerpt and open full plain-text entries with local 
 
 test('an empty journal list offers the creation page', async ({ page, api }) => {
   api.entries = [];
-  await page.goto('/');
+  await gotoUnlocked(page, '/');
   await expect(page.getByRole('heading', { name: 'No journal entries yet' })).toBeVisible();
   await page.getByRole('link', { name: 'New entry' }).click();
   await expect(page).toHaveURL('/entries/new');
@@ -28,7 +35,7 @@ test('an empty journal list offers the creation page', async ({ page, api }) => 
 
 test('journal loading and server errors offer a working retry', async ({ page, api }) => {
   const release = api.pauseNext('GET', '/api/entries');
-  await page.goto('/');
+  await gotoUnlocked(page, '/');
   await expect(page.getByRole('status')).toHaveText('Loading journal entries…');
   release();
   await expect(page.getByRole('heading', { name: savedEntry.title })).toBeVisible();
@@ -37,6 +44,7 @@ test('journal loading and server errors offer a working retry', async ({ page, a
     body: { message: 'Unable to load entries.' },
   });
   await page.reload();
+  await unlockJournal(page);
   await expect(page.getByRole('alert')).toContainText('Unable to load entries.');
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByRole('heading', { name: savedEntry.title })).toBeVisible();
@@ -47,7 +55,7 @@ test('creation validates required inputs and saves title, date, and multiline co
   page,
   api,
 }) => {
-  await page.goto('/entries/new');
+  await gotoUnlocked(page, '/entries/new');
   await page.getByRole('button', { name: 'Save entry', exact: true }).click();
   await expect(page.getByLabel('Title', { exact: true })).toBeFocused();
   expect(api.calls('POST', '/api/entries')).toHaveLength(0);
@@ -76,7 +84,7 @@ test('a failed creation links field errors to inputs and preserves the draft for
     status: 400,
     body: { errors: { title: 'Choose a different title.' } },
   });
-  await page.goto('/entries/new');
+  await gotoUnlocked(page, '/entries/new');
   const form = await fillEntryForm(page);
   await page.getByRole('button', { name: 'Save entry', exact: true }).click();
   await expect(page.getByLabel('Title', { exact: true })).toHaveAccessibleDescription(
@@ -94,11 +102,11 @@ for (const source of ['menu', 'entry page']) {
     api,
   }) => {
     if (source === 'menu') {
-      await page.goto('/');
+      await gotoUnlocked(page, '/');
       await page.getByRole('button', { name: `Actions for ${savedEntry.title}` }).click();
       await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
     } else {
-      await page.goto('/entries/entry-1');
+      await gotoUnlocked(page, '/entries/entry-1');
       await page.getByRole('link', { name: 'Edit', exact: true }).click();
     }
     await expect(page).toHaveURL('/entries/entry-1/edit');
@@ -127,7 +135,7 @@ test('editing failures preserve the draft and can be retried', async ({ page, ap
     status: 500,
     body: { message: 'Could not save changes.' },
   });
-  await page.goto('/entries/entry-1/edit');
+  await gotoUnlocked(page, '/entries/entry-1/edit');
   const form = await fillEntryForm(page);
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText('Could not save changes.');
@@ -140,7 +148,7 @@ test('editing failures preserve the draft and can be retried', async ({ page, ap
 test('missing entries show a useful error without editing or deletion controls', async ({
   page,
 }) => {
-  await page.goto('/entries/missing');
+  await gotoUnlocked(page, '/entries/missing');
   await expect(page.getByRole('alert')).toHaveText('Journal entry not found.');
   await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Edit', exact: true })).toHaveCount(0);
@@ -154,14 +162,14 @@ test('entry load failures can be retried', async ({ page, api }) => {
     status: 500,
     body: { message: 'Could not load this entry.' },
   });
-  await page.goto('/entries/entry-1');
+  await gotoUnlocked(page, '/entries/entry-1');
   await expect(page.getByRole('alert')).toContainText('Could not load this entry.');
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByRole('heading', { name: savedEntry.title })).toBeVisible();
 });
 
 test('entry menus support keyboard navigation, Escape, and outside clicks', async ({ page }) => {
-  await page.goto('/');
+  await gotoUnlocked(page, '/');
   const trigger = page.getByRole('button', { name: `Actions for ${savedEntry.title}` });
   await trigger.focus();
   await page.keyboard.press('ArrowDown');
@@ -184,7 +192,7 @@ test('home deletion requires confirmation and acknowledges success before updati
   page,
   api,
 }) => {
-  await page.goto('/');
+  await gotoUnlocked(page, '/');
   const trigger = page.getByRole('button', { name: `Actions for ${savedEntry.title}` });
   async function openDelete() {
     await trigger.click();
@@ -224,7 +232,7 @@ test('deletion errors stay in the dialog and busy requests cannot be repeated', 
     status: 500,
     body: { message: 'Could not delete entry.' },
   });
-  await page.goto('/entries/entry-1');
+  await gotoUnlocked(page, '/entries/entry-1');
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   const confirmation = page.getByRole('dialog', { name: 'Delete journal entry?' });
   await confirmation.getByRole('button', { name: 'Delete entry', exact: true }).click();

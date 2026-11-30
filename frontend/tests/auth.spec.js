@@ -1,4 +1,4 @@
-import { test, expect } from './helpers/fixtures.js';
+import { test, expect, gotoUnlocked, unlockJournal } from './helpers/fixtures.js';
 
 test('protected direct links return to the entry after login and support refresh/logout', async ({
   page,
@@ -17,6 +17,13 @@ test('protected direct links return to the entry after login and support refresh
     password: 'test-password',
   });
   await page.reload();
+  await expect(page.getByRole('heading', { name: 'Unlock your journal' })).toBeVisible();
+  await page.getByLabel('Password', { exact: true }).fill('wrong-password');
+  await page.getByRole('button', { name: 'Unlock journal', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText(
+    'Unable to unlock your journal. Check your password and try again.',
+  );
+  await unlockJournal(page);
   await expect(page.getByRole('heading', { name: 'A quiet morning' })).toBeVisible();
   await page.getByRole('button', { name: 'Log out' }).click();
   await expect(page).toHaveURL('/login');
@@ -68,7 +75,7 @@ test('registration checks confirmation, displays server field errors, and create
 
 for (const path of ['/login', '/register']) {
   test(`signed-in users visiting ${path} return to their journals`, async ({ page }) => {
-    await page.goto(path);
+    await gotoUnlocked(page, path);
     await expect(page).toHaveURL('/');
     await expect(page.getByRole('heading', { name: 'Journal entries', exact: true })).toBeVisible();
   });
