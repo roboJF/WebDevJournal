@@ -33,6 +33,7 @@ export const test = base.extend({
         signedIn: true,
         user: { id: 'test-user', username: 'journaler' },
         entries: [structuredClone(savedEntry)],
+        encryptionSetup: null,
         calls: (method, path) =>
           requests.filter((request) => request.method === method && request.path === path),
         respondNext(method, path, response) {
@@ -97,6 +98,16 @@ export const test = base.extend({
           return reply(200, {});
         }
         if (!state.signedIn) return reply(401, { message: 'You need to log in.' });
+        if (method === 'POST' && path === '/api/auth/encryption') {
+          state.encryptionSetup = body;
+          return reply(200, { message: 'Encryption setup saved.' });
+        }
+        if (method === 'GET' && path === '/api/auth/encryption') {
+          if (!state.encryptionSetup) {
+            return reply(404, { message: 'Encryption setup has not been created.' });
+          }
+          return reply(200, { ...state.encryptionSetup, encryptionVersion: 1 });
+        }
         if (method === 'GET' && path === '/api/entries') {
           return reply(200, { entries: state.entries });
         }
