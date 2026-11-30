@@ -1,132 +1,89 @@
-import {
+import assert from 'node:assert/strict';
+import { btoa, atob } from 'node:buffer';
+import { webcrypto } from 'node:crypto';
+import { test } from 'node:test';
+
+globalThis.window = { crypto: webcrypto, btoa, atob };
+
+const {
   generateEncryptionKey,
   encryptData,
   decryptData,
   deriveKey,
   wrapEncryptionKey,
   unwrapEncryptionKey,
-} from './crypto.js';
+} = await import('./crypto.js');
+const { encryptEntry, decryptEntry } = await import('./entryEncryption.js');
 
-async function testEncryption() {
-  console.log('Starting encryption tests...');
-
-  // Test 1: Generate a key
+test('encrypts and decrypts an entry payload without unrelated fields', async () => {
   const key = await generateEncryptionKey();
-  console.log('Generated key:', key);
-  console.log('Is CryptoKey:', key instanceof CryptoKey);
-  console.log('Key type:', key?.type);
-  console.log('Test 1 passed: Encryption key generated.');
-
-  // Test 2: Encrypt text
-  const originalText = 'This is my private journal entry.';
-  const encrypted = await encryptData(originalText, key);
-
-  console.log('Encrypted data:', encrypted);
-
-  console.assert(
-    encrypted.ciphertext !== originalText,
-    'Test 2 failed: Text was not encrypted.'
-  );
-
-  console.log('Test 2 passed: Text encrypted.');
-
-  // Test 3: Decrypt text
-  const decrypted = await decryptData(encrypted, key);
-
-  console.assert(
-    decrypted === originalText,
-    'Test 3 failed: Decrypted text does not match.'
-  );
-
-  console.log('Test 3 passed: Text decrypted correctly.');
-
-  // Test 4: Different IVs
-  const encryptedAgain = await encryptData(originalText, key);
-
-  console.assert(
-    encrypted.iv !== encryptedAgain.iv,
-    'Test 4 failed: IVs were reused.'
-  );
-
-  console.log('Test 4 passed: Different IVs generated.');
-
-  // Test 5: Wrong key
-  const wrongKey = await generateEncryptionKey();
-
-  try {
-    await decryptData(encrypted, wrongKey);
-    console.error('Test 5 failed: Wrong key was accepted.');
-  } catch {
-    console.log('Test 5 passed: Wrong key rejected.');
-  }
-
-  // Test 6: Tampered ciphertext
-  const tampered = {
-    ...encrypted,
-    ciphertext: encrypted.ciphertext.slice(0, -4) + 'AAAA',
+  const entry = {
+    title: 'Private title',
+    date: '2026-11-30',
+    content: 'Private content',
+    id: 'database-id',
   };
 
-  try {
-    await decryptData(tampered, key);
-    console.error('Test 6 failed: Tampered data was accepted.');
-  } catch {
-    console.log('Test 6 passed: Tampered data rejected.');
-  }
+  const encrypted = await encryptEntry(entry, key);
+  const decrypted = await decryptEntry(encrypted, key);
 
-  console.log('All encryption tests completed.');
+  assert.equal(encrypted.version, 1);
+  assert.equal(encrypted.algorithm, 'AES-GCM');
+  assert.equal(typeof encrypted.iv, 'string');
+  assert.equal(typeof encrypted.ciphertext, 'string');
+  assert.deepEqual(decrypted, {
+    title: entry.title,
+    date: entry.date,
+    content: entry.content,
+  });
+  assert.equal('title' in encrypted, false);
+  assert.equal('content' in encrypted, false);
+});
 
-  // Test 7: Derive a wrapping key
-const salt = window.crypto.getRandomValues(new Uint8Array(16));
+test('rejects entries without all required string fields', async () => {
+  const key = await generateEncryptionKey();
 
-const wrappingKey = await deriveKey(
-  'My test encryption passphrase',
-  salt
-);
+  await assert.rejects(
+    encryptEntry({ title: 'Missing fields' }, key),
+    /Entry must include string title, date, and content fields/,
+  );
+});
 
-console.log('Derived key:', wrappingKey);
-console.log('Derived key type:', wrappingKey.type);
+test('rejects decrypted payloads with an invalid entry shape', async () => {
+  const key = await generateEncryptionKey();
+  const encrypted = await encryptData(JSON.stringify({ title: 'Incomplete' }), key);
 
-console.assert(
-  wrappingKey instanceof CryptoKey,
-  'Test 7 failed: Key derivation failed.'
-);
+  await assert.rejects(
+    decryptEntry(encrypted, key),
+    /Decrypted entry must include string title, date, and content fields/,
+  );
+});
 
-console.log('Test 7 passed: Wrapping key derived.');
+test('rejects a wrong key and tampered ciphertext', async () => {
+  const key = await generateEncryptionKey();
+  const encrypted = await encryptEntry(
+    { title: 'Title', date: '2026-11-30', content: 'Content' },
+    key,
+  );
+  const wrongKey = await generateEncryptionKey();
 
-// Test 8: Wrap the encryption key
-const wrappedKey = await wrapEncryptionKey(key, wrappingKey);
+  await assert.rejects(decryptEntry(encrypted, wrongKey));
+  await assert.rejects(
+    decryptEntry({ ...encrypted, ciphertext: `${encrypted.ciphertext.slice(0, -4)}AAAA` }, key),
+  );
+});
 
-console.log('Wrapped key:', wrappedKey);
+test('uses a fresh IV for each encryption and verifies key wrapping', async () => {
+  const key = await generateEncryptionKey();
+  const plaintext = 'Journal content';
+  const encrypted = await encryptData(plaintext, key);
+  const encryptedAgain = await encryptData(plaintext, key);
+  const salt = webcrypto.getRandomValues(new Uint8Array(16));
+  const wrappingKey = await deriveKey('test passphrase', salt);
+  const wrappedKey = await wrapEncryptionKey(key, wrappingKey);
+  const recoveredKey = await unwrapEncryptionKey(wrappedKey, wrappingKey);
 
-console.assert(
-  wrappedKey.ciphertext,
-  'Test 8 failed: Key was not wrapped.'
-);
-
-console.log('Test 8 passed: Encryption key wrapped.');
-
-// Test 9: Unwrap the encryption key
-const recoveredKey = await unwrapEncryptionKey(wrappedKey, wrappingKey);
-
-const recoveredText = await decryptData(encrypted, recoveredKey);
-
-console.assert(
-    recoveredText === originalText,
-    'Test 9 failed: Unwrapped key could not decrypt the original text.'
-);
-
-console.log('Test 9 passed: Encryption key successfully unwrapped.');
-
-// Test 10: Attempt to unwrap with the wrong passphrase
-const wrongWrappingKey = await deriveKey('Wrong passphrase', salt);
-
-try {
-    await unwrapEncryptionKey(wrappedKey, wrongWrappingKey);
-
-    console.error('Test 10 failed: Wrong passphrase was accepted.');
-} catch (error) {
-    console.log('Test 10 passed: Wrong passphrase was rejected.');
-}
-}
-
-testEncryption().catch(console.error);
+  assert.notEqual(encrypted.iv, encryptedAgain.iv);
+  assert.equal(await decryptData(encrypted, recoveredKey), plaintext);
+  await assert.rejects(unwrapEncryptionKey(wrappedKey, await deriveKey('wrong passphrase', salt)));
+});
