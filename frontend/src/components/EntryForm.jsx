@@ -11,8 +11,20 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
   const editing = !!initialEntry;
   const [initialForm] = useState(() =>
     initialEntry
-      ? { title: initialEntry.title, date: initialEntry.date, content: initialEntry.content }
-      : { title: '', date: today(), content: '' },
+      ? {
+        title: initialEntry.title,
+        date: initialEntry.date,
+        content: initialEntry.content,
+        images: initialEntry.images || [],
+        newImages: [],
+      }
+    : {
+        title: '',
+        date: today(),
+        content: '',
+        images: [],
+        newImages: [],
+      },
   );
   const [form, setForm] = useState(initialForm);
   const [fieldErrors, setFieldErrors] = useState({});
@@ -44,9 +56,9 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
     setSubmitting(true);
     try {
       const { entry } = editing
-        ? await api.updateEntry(initialEntry.id, form)
-        : await api.createEntry(form);
-      if (mountedRef.current) onSaved(entry);
+        ? await api.updateEntry(initialEntry.id, form, form.newImages)
+        : await api.createEntry(form, form.newImages);
+      onSaved(entry);
     } catch (err) {
       if (!mountedRef.current) return;
       setFieldErrors(err.fieldErrors || {});
@@ -55,6 +67,8 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
       if (mountedRef.current) setSubmitting(false);
     }
   }
+
+  const submitButtonLabel = submitting ? 'Saving…' : editing ? 'Save changes' : 'Save entry';
 
   return (
     <section className="entry-composer" aria-labelledby="entry-form-heading">
@@ -97,6 +111,43 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
             error={fieldErrors.content}
             maxLength={100000}
             required
+          />
+          {editing && form.images.length > 0 && (
+            <div className="existing-images">
+              <label>Existing images</label>
+
+              {form.images.map((url) => (
+                <div className="existing-image" key={url}>
+                  <img src={url} alt="Journal entry attachment" />
+
+                  <button
+                    type="button"
+                    className="danger-button"
+                    onClick={() =>
+                      setForm((current) => ({
+                        ...current,
+                        images: current.images.filter((imageUrl) => imageUrl !== url),
+                      }))
+                    }
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <Field
+            label="Upload Image"
+            name="image"
+            type="file"
+            accept="image/*"
+            multiple
+            onChange={(event) =>
+              setForm((current) => ({
+                ...current,
+                newImages: Array.from(event.target.files),
+              }))
+            }
           />
           <div className="entry-form-actions">
             <button type="submit">
