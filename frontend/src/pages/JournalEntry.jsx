@@ -6,16 +6,18 @@ import Window from '../components/Window.jsx';
 import EntryForm from '../components/EntryForm.jsx';
 import DeleteEntryDialog from '../components/DeleteEntryDialog.jsx';
 import { formatEntryDate, formatEntryTimestamp } from '../utils/entries.js';
+import { decryptEntryRecord, encryptEntry } from '../utils/entryEncryption.js';
 import useUnsavedChanges from '../hooks/useUnsavedChanges.jsx';
 
 export default function JournalEntry({ editing = false }) {
   const { entryId } = useParams();
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, logout, encryptionKey } = useAuth();
   const [entry, setEntry] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [migrationWarning, setMigrationWarning] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const unsaved = useUnsavedChanges();
 
@@ -26,8 +28,22 @@ export default function JournalEntry({ editing = false }) {
     setError(null);
     void api
       .entry(entryId)
-      .then((data) => {
-        if (!cancelled) setEntry(data.entry);
+      .then(async (data) => {
+        const decoded = await decryptEntryRecord(data.entry, encryptionKey);
+        if (decoded.needsEncryptionMigration) {
+          try {
+            const encryptedPayload = await encryptEntry(decoded, encryptionKey);
+            const { entry: saved } = await api.updateEntry(
+              decoded.id,
+              { encryptedPayload, images: decoded.images || [], migrateLegacy: true },
+              [],
+            );
+            Object.assign(decoded, await decryptEntryRecord(saved, encryptionKey));
+          } catch {
+            if (!cancelled) setMigrationWarning(true);
+          }
+        }
+        if (!cancelled) setEntry(decoded);
       })
       .catch((err) => {
         if (!cancelled) setError(err);
@@ -38,7 +54,7 @@ export default function JournalEntry({ editing = false }) {
     return () => {
       cancelled = true;
     };
-  }, [entryId, user.id, loadAttempt, editing]);
+  }, [entryId, user.id, loadAttempt, editing, encryptionKey]);
 
   let entryContent;
   if (loading) {
@@ -72,18 +88,6 @@ export default function JournalEntry({ editing = false }) {
       />
     );
   } else if (entry) {
-        {entry.images && entry.images.length > 0 && (
-          <div className="entry-images">
-            {entry.images.map((url, index) => (
-              <img
-                key={url}
-                src={url}
-                alt={`Journal entry attachment ${index + 1}`}
-                loading="lazy"
-              />
-            ))}
-          </div>
-        )}
     entryContent = (
       <article className="journal-entry entry-detail" aria-labelledby="entry-heading">
         <header>
@@ -150,6 +154,12 @@ export default function JournalEntry({ editing = false }) {
             </div>
           )}
         </header>
+        {migrationWarning && (
+          <p className="alert" role="alert">
+            This older entry could not be encrypted yet. It remains readable, but is still stored as
+            plaintext.
+          </p>
+        )}
         {entryContent}
       </section>
       <footer className="journal-footer">

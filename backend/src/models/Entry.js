@@ -3,14 +3,19 @@ import mongoose from 'mongoose';
 const entrySchema = new mongoose.Schema(
   {
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-    title: { type: String, required: true, trim: true, maxlength: 200 },
+    title: { type: String, trim: true, maxlength: 200 },
     // Keep the journal date as a calendar date, without a timezone conversion.
-    date: { type: String, required: true },
+    date: { type: String },
     content: {
       type: String,
-      required: true,
       maxlength: 100000,
-      validate: (value) => value.trim().length > 0,
+      validate: (value) => typeof value === 'string' && value.trim().length > 0,
+    },
+    encryptedPayload: {
+      version: { type: Number, required: false },
+      algorithm: { type: String, required: false },
+      iv: { type: String, required: false },
+      ciphertext: { type: String, required: false },
     },
     images: {
       type: [String],
@@ -20,18 +25,23 @@ const entrySchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-entrySchema.index({ user: 1, date: -1, createdAt: -1 });
+entrySchema.index({ user: 1, createdAt: -1 });
 entrySchema.set('toJSON', {
   transform(_doc, ret) {
-    return {
+    const serialized = {
       id: ret._id.toString(),
-      title: ret.title,
-      date: ret.date,
-      content: ret.content,
       images: ret.images || [],
       createdAt: ret.createdAt,
       updatedAt: ret.updatedAt,
     };
+    if (ret.encryptedPayload?.ciphertext) {
+      serialized.encryptedPayload = ret.encryptedPayload;
+    } else {
+      serialized.title = ret.title;
+      serialized.date = ret.date;
+      serialized.content = ret.content;
+    }
+    return serialized;
   },
 });
 

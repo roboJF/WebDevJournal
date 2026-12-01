@@ -28,3 +28,19 @@ export async function decryptEntry(encryptedEntry, key) {
 
   return Object.fromEntries(ENTRY_FIELDS.map((field) => [field, payload[field]]));
 }
+
+export async function decryptEntryRecord(entry, key) {
+  if (entry.encryptedPayload) {
+    return {
+      ...entry,
+      ...(await decryptEntry(entry.encryptedPayload, key)),
+      needsEncryptionMigration: false,
+    };
+  }
+
+  if (!isEntryPayload(entry)) {
+    throw new Error('Entry record has neither a valid encrypted nor legacy payload.');
+  }
+
+  return { ...entry, needsEncryptionMigration: true };
+}

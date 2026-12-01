@@ -5,6 +5,7 @@ import {
   fillEntryForm,
   gotoUnlocked,
   unlockJournal,
+  expectEncryptedPayload,
 } from './helpers/fixtures.js';
 
 test('previews show a short excerpt and open full plain-text entries with local modification time', async ({
@@ -12,6 +13,7 @@ test('previews show a short excerpt and open full plain-text entries with local 
   api,
 }) => {
   api.entries[0].content = `  A memory\n\n${'🌻'.repeat(170)} <b>plain text</b>`;
+  const originalContent = api.entries[0].content;
   await gotoUnlocked(page, '/');
   const preview = page.getByRole('link', { name: /A quiet morning/ });
   await expect(preview.locator('time')).toHaveText('October 14, 2026');
@@ -19,9 +21,55 @@ test('previews show a short excerpt and open full plain-text entries with local 
   await expect(preview.locator('.entry-excerpt')).toHaveText(`A memory ${'🌻'.repeat(151)}…`);
   await preview.click();
   await expect(page).toHaveURL('/entries/entry-1');
-  expect(await page.locator('.entry-content').textContent()).toBe(api.entries[0].content);
+  expect(await page.locator('.entry-content').textContent()).toBe(originalContent);
+  expect(api.entries[0].content).toBeUndefined();
+  expect(api.entries[0].encryptedPayload).toBeTruthy();
   await expect(page.locator('.entry-content b')).toHaveCount(0);
   await expect(page.locator('.entry-modified')).toHaveText('Last modified: Oct 13, 2026, 9:30 PM');
+});
+
+test('migrates legacy entries after unlock and sorts by decrypted date', async ({ page, api }) => {
+  api.entries = [
+    {
+      ...savedEntry,
+      id: 'legacy-older',
+      title: 'Older journal date',
+      date: '2026-10-10',
+      createdAt: '2026-10-20T12:00:00Z',
+      images: ['https://images.example.test/unencrypted.jpg'],
+    },
+    {
+      ...savedEntry,
+      id: 'legacy-newer',
+      title: 'Newer journal date',
+      date: '2026-10-20',
+      createdAt: '2026-10-10T12:00:00Z',
+    },
+  ];
+  api.respondNext('PUT', '/api/entries/legacy-older', {
+    status: 500,
+    body: { message: 'Migration failed.' },
+  });
+
+  await gotoUnlocked(page, '/');
+
+  await expect(page.getByRole('alert')).toContainText('still stored as plaintext');
+  const titles = await page.locator('.entry-preview h3').allTextContents();
+  expect(titles).toEqual(['Newer journal date', 'Older journal date']);
+  expect(api.entries.find((entry) => entry.id === 'legacy-older').content).toBe(savedEntry.content);
+  expect(api.entries.find((entry) => entry.id === 'legacy-newer').content).toBeUndefined();
+  const migration = api.calls('PUT', '/api/entries/legacy-newer')[0].body;
+  expectEncryptedPayload(migration);
+  expect(migration.images).toEqual([]);
+
+  await page.reload();
+  await unlockJournal(page);
+  await expect(page.locator('.journal-list')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(api.entries.find((entry) => entry.id === 'legacy-older').content).toBeUndefined();
+  expect(api.calls('PUT', '/api/entries/legacy-older')[1].body.images).toEqual([
+    'https://images.example.test/unencrypted.jpg',
+  ]);
 });
 
 test('an empty journal list offers the creation page', async ({ page, api }) => {
@@ -35,7 +83,8 @@ test('an empty journal list offers the creation page', async ({ page, api }) => 
 
 test('journal loading and server errors offer a working retry', async ({ page, api }) => {
   const release = api.pauseNext('GET', '/api/entries');
-  await gotoUnlocked(page, '/');
+  await page.goto('/');
+  await unlockJournal(page);
   await expect(page.getByRole('status')).toHaveText('Loading journal entries…');
   release();
   await expect(page.getByRole('heading', { name: savedEntry.title })).toBeVisible();
@@ -68,11 +117,8 @@ test('creation validates required inputs and saves title, date, and multiline co
   const displayedContent = await page.locator('.entry-content').textContent();
   expect(displayedContent.replaceAll('\r\n', '\n')).toBe(form.content);
   expect(api.calls('POST', '/api/entries')).toHaveLength(1);
-  expect(api.calls('POST', '/api/entries')[0].body).toEqual({
-    ...form,
-    content: form.content.replaceAll('\n', '\r\n'),
-    images: [],
-  });
+  expectEncryptedPayload(api.calls('POST', '/api/entries')[0].body);
+  expect(api.calls('POST', '/api/entries')[0].body.images).toEqual([]);
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
@@ -120,27 +166,25 @@ for (const source of ['menu', 'entry page']) {
     await expect(page.locator('.entry-modified')).toHaveText(
       'Last modified: Oct 14, 2026, 2:45 PM',
     );
-    expect(api.calls('PUT', '/api/entries/entry-1')).toHaveLength(1);
-    expect(api.calls('PUT', '/api/entries/entry-1')[0].body).toEqual({
-      ...form,
-      content: form.content.replaceAll('\n', '\r\n'),
-      images: [],
-    });
+    expect(api.calls('PUT', '/api/entries/entry-1')).toHaveLength(2);
+    expectEncryptedPayload(api.calls('PUT', '/api/entries/entry-1').at(-1).body);
+    expect(api.calls('PUT', '/api/entries/entry-1').at(-1).body.images).toEqual([]);
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 }
 
 test('editing failures preserve the draft and can be retried', async ({ page, api }) => {
+  await gotoUnlocked(page, '/entries/entry-1/edit');
+  const storedPayloadBeforeSave = structuredClone(api.entries[0].encryptedPayload);
+  const form = await fillEntryForm(page);
   api.respondNext('PUT', '/api/entries/entry-1', {
     status: 500,
     body: { message: 'Could not save changes.' },
   });
-  await gotoUnlocked(page, '/entries/entry-1/edit');
-  const form = await fillEntryForm(page);
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText('Could not save changes.');
   await expect(page.getByLabel('Written content')).toHaveValue(form.content);
-  expect(api.entries[0].content).toBe(savedEntry.content);
+  expect(api.entries[0].encryptedPayload).toEqual(storedPayloadBeforeSave);
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(page).toHaveURL('/entries/entry-1');
 });

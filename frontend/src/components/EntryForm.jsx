@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client.js';
+import { useAuth } from '../context/AuthContext.jsx';
+import { encryptEntry } from '../utils/entryEncryption.js';
 import Field from './Field.jsx';
 
 function today() {
@@ -8,23 +10,24 @@ function today() {
 }
 
 export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChange }) {
+  const { encryptionKey } = useAuth();
   const editing = !!initialEntry;
   const [initialForm] = useState(() =>
     initialEntry
       ? {
-        title: initialEntry.title,
-        date: initialEntry.date,
-        content: initialEntry.content,
-        images: initialEntry.images || [],
-        newImages: [],
-      }
-    : {
-        title: '',
-        date: today(),
-        content: '',
-        images: [],
-        newImages: [],
-      },
+          title: initialEntry.title,
+          date: initialEntry.date,
+          content: initialEntry.content,
+          images: initialEntry.images || [],
+          newImages: [],
+        }
+      : {
+          title: '',
+          date: today(),
+          content: '',
+          images: [],
+          newImages: [],
+        },
   );
   const [form, setForm] = useState(initialForm);
   const [fieldErrors, setFieldErrors] = useState({});
@@ -55,9 +58,14 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
     setFormError('');
     setSubmitting(true);
     try {
+      const encryptedPayload = await encryptEntry(form, encryptionKey);
       const { entry } = editing
-        ? await api.updateEntry(initialEntry.id, form, form.newImages)
-        : await api.createEntry(form, form.newImages);
+        ? await api.updateEntry(
+            initialEntry.id,
+            { encryptedPayload, images: form.images },
+            form.newImages,
+          )
+        : await api.createEntry({ encryptedPayload, images: [] }, form.newImages);
       onSaved(entry);
     } catch (err) {
       if (!mountedRef.current) return;

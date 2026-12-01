@@ -20,6 +20,12 @@ async function readRequestBody(request) {
   // The retained image list is a text field, separate from any files with the same name.
   const fields = Object.fromEntries([...form].filter(([, value]) => typeof value === 'string'));
   if (fields.images !== undefined) fields.images = JSON.parse(fields.images);
+  if (fields.encryptedPayload !== undefined) {
+    fields.encryptedPayload = JSON.parse(fields.encryptedPayload);
+  }
+  if (fields.migrateLegacy !== undefined) {
+    fields.migrateLegacy = fields.migrateLegacy === 'true';
+  }
   return fields;
 }
 
@@ -125,7 +131,16 @@ export const test = base.extend({
         if (match && ['GET', 'PUT', 'DELETE'].includes(method)) {
           const entry = state.entries.find((item) => item.id === decodeURIComponent(match[1]));
           if (!entry) return reply(404, { message: 'Journal entry not found.' });
-          if (method === 'PUT') Object.assign(entry, body, { updatedAt: '2026-10-14T18:45:00Z' });
+          if (method === 'PUT') {
+            const { migrateLegacy, ...update } = body;
+            Object.assign(entry, update);
+            if (!migrateLegacy) entry.updatedAt = '2026-10-14T18:45:00Z';
+            if (body.encryptedPayload) {
+              delete entry.title;
+              delete entry.date;
+              delete entry.content;
+            }
+          }
           if (method === 'DELETE') {
             state.entries = state.entries.filter((item) => item.id !== entry.id);
             return reply(204);
@@ -163,9 +178,30 @@ export async function unlockJournal(page, passphrase = 'test-password') {
   await expect(page.getByRole('heading', { name: 'Unlock your journal' })).toHaveCount(0);
 }
 
+export function expectEncryptedPayload(body) {
+  expect(body.encryptedPayload).toMatchObject({
+    version: 1,
+    algorithm: 'AES-GCM',
+  });
+  expect(body.encryptedPayload.iv).toEqual(expect.any(String));
+  expect(body.encryptedPayload.ciphertext).toEqual(expect.any(String));
+  expect(body.title).toBeUndefined();
+  expect(body.date).toBeUndefined();
+  expect(body.content).toBeUndefined();
+}
+
 export async function gotoUnlocked(page, path) {
   await page.goto(path);
   await unlockJournal(page);
+  if (path === '/') {
+    await expect(page.locator('.journal-list, .journal-empty')).toBeVisible();
+  } else if (path === '/entries/new') {
+    await expect(page.getByRole('heading', { name: 'New journal entry' })).toBeVisible();
+  } else if (/\/edit$/.test(path)) {
+    await expect(page.getByRole('heading', { name: 'Edit journal entry' })).toBeVisible();
+  } else if (/^\/entries\/[^/]+$/.test(path)) {
+    await expect(page.locator('.entry-detail, [role="alert"]')).toBeVisible();
+  }
 }
 
 export async function fillEntryForm(

@@ -16,50 +16,55 @@ const router = Router();
 
 router.use(requireAuth);
 
-const entryRules = [
-  body('title')
-    .isString()
-    .withMessage('Enter a title.')
-    .bail()
-    .trim()
-    .custom((value) => value.length >= 1 && value.length <= 200)
-    .withMessage('Use a title between 1 and 200 characters.'),
-  body('date')
-    .isString()
-    .withMessage('Choose a date.')
-    .bail()
-    .matches(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)
-    .withMessage('Choose a valid date.')
-    .bail()
-    .isISO8601({ strict: true })
-    .withMessage('Choose a valid date.')
-    .bail()
-    .custom((value) => !value.startsWith('0000'))
-    .withMessage('Choose a valid date.'),
-  body('content')
-    .isString()
-    .withMessage('Write some content for your entry.')
-    .bail()
-    .custom((value) => value.trim().length > 0)
-    .withMessage('Write some content for your entry.')
-    .custom((value) => value.length <= 100000)
-    .withMessage('Keep your entry within 100,000 characters.'),
-  body('image')
-    .optional()
-    .custom((value) => !value || true)
-    .withMessage('Invalid image file.'),
-];
+const encryptedPayloadRule = body('encryptedPayload')
+  .exists()
+  .withMessage('Encrypted entry content is required.')
+  .bail()
+  .custom((value, { req }) => {
+    if (
+      req.body.title !== undefined ||
+      req.body.date !== undefined ||
+      req.body.content !== undefined
+    ) {
+      throw new Error('Send entry text only as an encrypted payload.');
+    }
+
+    let payload = value;
+    if (typeof payload === 'string') {
+      try {
+        payload = JSON.parse(payload);
+      } catch {
+        throw new Error('Invalid encrypted entry payload.');
+      }
+    }
+
+    const validBase64 = (value) => /^[A-Za-z0-9+/]+={0,2}$/.test(value) && value.length % 4 === 0;
+    if (
+      !payload ||
+      typeof payload !== 'object' ||
+      payload.version !== 1 ||
+      payload.algorithm !== 'AES-GCM' ||
+      typeof payload.iv !== 'string' ||
+      payload.iv.length !== 16 ||
+      !validBase64(payload.iv) ||
+      typeof payload.ciphertext !== 'string' ||
+      payload.ciphertext.length < 24 ||
+      payload.ciphertext.length > 600000 ||
+      !validBase64(payload.ciphertext)
+    ) {
+      throw new Error('Invalid encrypted entry payload.');
+    }
+
+    return true;
+  })
+  .withMessage('Invalid encrypted entry payload.');
+
+const entryRules = [encryptedPayloadRule];
 
 router.get('/', listEntries);
 router.get('/:entryId', getEntry);
 router.post('/', upload.array('images', 5), entryRules, validate, createEntry);
-router.put(
-  '/:entryId',
-  upload.array('images', 5),
-  entryRules,
-  validate,
-  updateEntry,
-);
+router.put('/:entryId', upload.array('images', 5), entryRules, validate, updateEntry);
 router.delete('/:entryId', deleteEntry);
 
 export default router;

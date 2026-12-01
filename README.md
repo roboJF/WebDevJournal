@@ -102,19 +102,27 @@ The app reads everything from env vars, so moving to a host is just setting them
 | GET    | `/api/health`           |                            | `200 { status: "ok" }`                                 |
 | GET    | `/api/entries`          |                            | `200 { entries }`, current user's entries              |
 | GET    | `/api/entries/:entryId` |                            | `200 { entry }`, current user's entry or `404`         |
-| POST   | `/api/entries`          | `{ title, date, content }` | `201 { entry }`                                        |
-| PUT    | `/api/entries/:entryId` | `{ title, date, content }` | `200 { entry }`, current user's updated entry or `404` |
+| POST   | `/api/entries`          | Multipart: `encryptedPayload`, optional `images` | `201 { entry }` |
+| PUT    | `/api/entries/:entryId` | Multipart: `encryptedPayload`, optional `images`; `migrateLegacy=true` for legacy migration | `200 { entry }`, current user's updated entry or `404` |
 | DELETE | `/api/entries/:entryId` |                            | `204`, permanently deleted, or `404`                   |
 
 Errors look like `{ message, errors?: { field: message } }`.
 
-Entries require login. Dates use `YYYY-MM-DD`; titles are limited to 200 characters
-and content to 100,000 characters. Entry encryption is not implemented yet;
-titles and content are currently stored as plain text.
+Entries require login. The browser encrypts each entry's title, date, and text content together
+using AES-GCM before sending it to the API. The API stores only a versioned encrypted payload for
+these fields; it does not receive or validate their plaintext values. The encryption key is unlocked
+with the account password and remains in memory. After a refresh, the user must enter the password
+again to unlock it. Password loss can make encrypted entries unrecoverable.
+Images are uploaded and stored separately and are not encrypted. Entry IDs, ownership, image URLs,
+and creation/update timestamps also remain visible to the server. Existing plaintext entries remain
+readable and are encrypted on the client when they are next loaded after unlock; plaintext is
+removed only when the encrypted update succeeds. Automatic migration preserves the entry's existing
+Last modified timestamp; a later user edit updates it normally.
+Titles are limited to 200 characters and text content to 100,000 characters.
 The home page shows clickable previews with each entry's title, date, and a short excerpt.
 Full entries open at `/entries/:entryId`, which also supports direct links and refreshing.
 Full entry pages show Last modified with the saved modification date and time in the viewer's local
-timezone. The API returns `createdAt` and `updatedAt`; MongoDB timestamps update automatically on save.
+timezone. The API returns `createdAt` and `updatedAt`; normal edits update `updatedAt`.
 New entry opens the creation form at `/entries/new`. Saving opens the saved entry;
 Cancel returns to the list without saving.
 The three-dot menu on each preview and the Edit button on the full entry open `/entries/:entryId/edit`.

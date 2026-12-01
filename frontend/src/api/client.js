@@ -40,6 +40,8 @@ async function multipartRequest(path, { method = 'POST', fields = {}, files = []
       if (name === 'images') {
         formData.append(name, JSON.stringify(value));
       }
+    } else if (value !== null && typeof value === 'object') {
+      formData.append(name, JSON.stringify(value));
     } else {
       formData.append(name, value);
     }
@@ -57,20 +59,13 @@ async function multipartRequest(path, { method = 'POST', fields = {}, files = []
       body: formData,
     });
   } catch {
-    throw new ApiError(
-      0,
-      'Could not reach the server. Check your connection and try again.',
-    );
+    throw new ApiError(0, 'Could not reach the server. Check your connection and try again.');
   }
 
   const data = await res.json().catch(() => null);
 
   if (!res.ok) {
-    throw new ApiError(
-      res.status,
-      data?.message || 'Something went wrong.',
-      data?.errors || {},
-    );
+    throw new ApiError(res.status, data?.message || 'Something went wrong.', data?.errors || {});
   }
 
   return data;
@@ -86,23 +81,23 @@ export const api = {
   entries: () => request('/entries'),
   entry: (id) => request(`/entries/${encodeURIComponent(id)}`),
   createEntry: (entry, files) =>
-  multipartRequest('/entries', {
-    method: 'POST',
-    fields: entry,
-    files,
-  }),
-updateEntry: (id, entry, files) =>
-  multipartRequest(`/entries/${encodeURIComponent(id)}`, {
-    method: 'PUT',
-    fields: entry,
-    files,
-  }),
+    multipartRequest('/entries', {
+      method: 'POST',
+      fields: entry,
+      files,
+    }),
+  updateEntry: (id, entry, files) =>
+    multipartRequest(`/entries/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      fields: entry,
+      files,
+    }),
   deleteEntry: (id) => request(`/entries/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   saveEncryptionSetup: (encryptionSalt, wrappedEncryptionKey) =>
-  request('/auth/encryption', {
-    method: 'POST',
-    body: { encryptionSalt, wrappedEncryptionKey },
-  }),
+    request('/auth/encryption', {
+      method: 'POST',
+      body: { encryptionSalt, wrappedEncryptionKey },
+    }),
 
-getEncryptionSetup: () => request('/auth/encryption'),
+  getEncryptionSetup: () => request('/auth/encryption'),
 };

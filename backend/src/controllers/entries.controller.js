@@ -6,7 +6,7 @@ import { cloudinary } from '../middleware/upload.js';
 
 export async function listEntries(req, res, next) {
   try {
-    const entries = await Entry.find({ user: req.user.id }).sort({ date: -1, createdAt: -1 });
+    const entries = await Entry.find({ user: req.user.id }).sort({ createdAt: -1 });
     return res.json({ entries });
   } catch (err) {
     return next(err);
@@ -15,14 +15,12 @@ export async function listEntries(req, res, next) {
 
 export async function createEntry(req, res, next) {
   try {
-    const { title, date, content } = req.body;
+    const encryptedPayload = parseEncryptedPayload(req.body.encryptedPayload);
     const images = await uploadImages(req.files);
 
     const entry = await Entry.create({
       user: req.user.id,
-      title,
-      date,
-      content,
+      encryptedPayload,
       images,
     });
 
@@ -30,6 +28,10 @@ export async function createEntry(req, res, next) {
   } catch (err) {
     return next(err);
   }
+}
+
+function parseEncryptedPayload(value) {
+  return typeof value === 'string' ? JSON.parse(value) : value;
 }
 
 export async function getEntry(req, res, next) {
@@ -141,6 +143,11 @@ export async function updateEntry(req, res, next) {
       return res.status(404).json({ message: 'Journal entry not found.' });
     }
 
+    const migrateLegacy = req.body.migrateLegacy === true || req.body.migrateLegacy === 'true';
+    if (migrateLegacy && existingEntry.encryptedPayload?.ciphertext) {
+      return res.json({ entry: existingEntry });
+    }
+
     const currentImages = existingEntry.images || [];
     const parsedRetainedImages = parseRetainedImages(req.body.images);
     const retainedImages =
@@ -151,19 +158,27 @@ export async function updateEntry(req, res, next) {
     const images = [...retainedImages, ...newImages];
     const removedImages = currentImages.filter((url) => !retainedImages.includes(url));
 
+    const updateFilter = { _id: entryId, user: req.user.id };
+    if (migrateLegacy) updateFilter['encryptedPayload.ciphertext'] = { $exists: false };
+
     const entry = await Entry.findOneAndUpdate(
-      { _id: entryId, user: req.user.id },
+      updateFilter,
       {
         $set: {
-          title: req.body.title,
-          date: req.body.date,
-          content: req.body.content,
+          encryptedPayload: parseEncryptedPayload(req.body.encryptedPayload),
           images,
         },
+        $unset: { title: '', date: '', content: '' },
       },
-      { returnDocument: 'after', runValidators: true },
+      { returnDocument: 'after', runValidators: true, timestamps: !migrateLegacy },
     );
     if (!entry) {
+      if (migrateLegacy) {
+        const currentEntry = await Entry.findOne({ _id: entryId, user: req.user.id });
+        if (currentEntry?.encryptedPayload?.ciphertext) {
+          return res.json({ entry: currentEntry });
+        }
+      }
       return res.status(404).json({ message: 'Journal entry not found.' });
     }
 

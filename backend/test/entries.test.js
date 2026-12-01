@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { webcrypto } from 'node:crypto';
 import { after, afterEach, beforeEach, mock, test } from 'node:test';
 import { Entry } from '../src/models/Entry.js';
 import { User } from '../src/models/User.js';
@@ -27,6 +28,30 @@ const validEntry = {
   date: '2026-10-13',
   content: 'Some thoughts.\nAnother line.',
 };
+const testEncryptionKey = await webcrypto.subtle.generateKey(
+  { name: 'AES-GCM', length: 256 },
+  false,
+  ['encrypt'],
+);
+
+async function encryptTestEntry(body) {
+  const { title, date, content, ...metadata } = body;
+  const iv = webcrypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await webcrypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    testEncryptionKey,
+    new TextEncoder().encode(JSON.stringify({ title, date, content })),
+  );
+  return {
+    ...metadata,
+    encryptedPayload: {
+      version: 1,
+      algorithm: 'AES-GCM',
+      iv: Buffer.from(iv).toString('base64'),
+      ciphertext: Buffer.from(ciphertext).toString('base64'),
+    },
+  };
+}
 let stored;
 
 beforeEach(() => {
@@ -41,10 +66,10 @@ beforeEach(() => {
   });
   mock.method(Entry, 'find', (query) => ({
     sort: async (order) => {
-      assert.deepEqual(order, { date: -1, createdAt: -1 });
+      assert.deepEqual(order, { createdAt: -1 });
       return stored
         .filter((entry) => entry.user.toString() === query.user)
-        .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+        .sort((a, b) => b.createdAt - a.createdAt);
     },
   }));
   mock.method(
@@ -55,14 +80,23 @@ beforeEach(() => {
       null,
   );
   mock.method(Entry, 'findOneAndUpdate', async (query, update, options) => {
-    assert.deepEqual(options, { returnDocument: 'after', runValidators: true });
+    assert.equal(options.returnDocument, 'after');
+    assert.equal(options.runValidators, true);
     const index = stored.findIndex(
       (entry) => entry.id === query._id && entry.user.toString() === query.user,
     );
     if (index === -1) return null;
-    const updated = new Entry({ ...stored[index].toObject(), ...update.$set });
+    if (
+      query['encryptedPayload.ciphertext']?.$exists === false &&
+      stored[index].encryptedPayload?.ciphertext
+    ) {
+      return null;
+    }
+    const updatedData = { ...stored[index].toObject(), ...update.$set };
+    for (const field of Object.keys(update.$unset || {})) delete updatedData[field];
+    const updated = new Entry(updatedData);
     await updated.validate();
-    updated.updatedAt = new Date();
+    if (options.timestamps !== false) updated.updatedAt = new Date();
     stored[index] = updated;
     return updated;
   });
@@ -78,14 +112,18 @@ beforeEach(() => {
 afterEach(() => mock.restoreAll());
 after(() => new Promise((resolve) => server.close(resolve)));
 
-function request({ method = 'GET', body, user = owner, path = '' } = {}) {
+async function request({ method = 'GET', body, rawBody = false, user = owner, path = '' } = {}) {
+  const requestBody =
+    body && !rawBody && ['title', 'date', 'content'].some((field) => field in body)
+      ? await encryptTestEntry(body)
+      : body;
   return fetch(`${base}${path}`, {
     method,
     headers: {
       ...(user ? { Cookie: `muse_test_token=${signToken(user)}` } : {}),
-      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(requestBody !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: requestBody === undefined ? undefined : JSON.stringify(requestBody),
   });
 }
 
@@ -101,13 +139,16 @@ test('all entry operations require login', async () => {
   assert.equal((await request({ method: 'DELETE', user: null, path: `/${owner}` })).status, 401);
 });
 
-test('reads a saved entry by ID with its complete content', async () => {
-  const content = '  A long journal entry.\n\n'.repeat(30);
-  const created = await request({ method: 'POST', body: { ...validEntry, content } });
+test('reads a saved entry by ID with its encrypted payload', async () => {
+  const created = await request({ method: 'POST', body: validEntry });
   const saved = (await created.json()).entry;
   const response = await request({ path: `/${saved.id}` });
   assert.equal(response.status, 200);
   assert.deepEqual((await response.json()).entry, saved);
+  assert.equal(saved.title, undefined);
+  assert.equal(saved.date, undefined);
+  assert.equal(saved.content, undefined);
+  assert.equal(saved.encryptedPayload.algorithm, 'AES-GCM');
 });
 
 test('another user’s entry and a missing entry return the same 404 response', async () => {
@@ -127,17 +168,20 @@ test('malformed entry IDs return 404 without querying MongoDB', async () => {
   assert.equal(Entry.findOne.mock.callCount(), 0);
 });
 
-test('creates an entry for the authenticated user and preserves the date and content', async () => {
-  const content = '  First line.\n\nSecond line.  ';
+test('creates an encrypted entry for the authenticated user without storing plaintext', async () => {
   const response = await request({
     method: 'POST',
-    body: { ...validEntry, title: '  A good day  ', content, user: otherUser },
+    body: { ...validEntry, user: otherUser },
   });
   assert.equal(response.status, 201);
   const { entry } = await response.json();
-  assert.equal(entry.title, validEntry.title);
-  assert.equal(entry.date, validEntry.date);
-  assert.equal(entry.content, content);
+  assert.equal(entry.title, undefined);
+  assert.equal(entry.date, undefined);
+  assert.equal(entry.content, undefined);
+  assert.equal(entry.encryptedPayload.algorithm, 'AES-GCM');
+  assert.equal(stored[0].title, undefined);
+  assert.equal(stored[0].date, undefined);
+  assert.equal(stored[0].content, undefined);
   assert.ok(entry.id);
   assert.ok(entry.createdAt);
   assert.equal(entry.updatedAt, entry.createdAt);
@@ -146,7 +190,7 @@ test('creates an entry for the authenticated user and preserves the date and con
   assert.equal(entry.__v, undefined);
 });
 
-test('listing returns only the current user’s entries, newest journal date first', async () => {
+test('listing returns only the current user’s encrypted entries', async () => {
   await request({ method: 'POST', body: { ...validEntry, date: '2026-10-10' } });
   await request({
     method: 'POST',
@@ -157,17 +201,16 @@ test('listing returns only the current user’s entries, newest journal date fir
   const response = await request();
   assert.equal(response.status, 200);
   const { entries } = await response.json();
-  assert.deepEqual(
-    entries.map((entry) => entry.date),
-    ['2026-10-13', '2026-10-10'],
-  );
+  assert.equal(entries.length, 2);
+  assert.ok(entries.every((entry) => entry.encryptedPayload?.algorithm === 'AES-GCM'));
   const otherResponse = await request({ user: otherUser });
   const otherEntries = (await otherResponse.json()).entries;
   assert.equal(otherEntries.length, 1);
-  assert.equal(otherEntries[0].title, 'Private to another user');
+  assert.equal(otherEntries[0].title, undefined);
+  assert.ok(otherEntries[0].encryptedPayload);
 });
 
-test('invalid fields produce validation errors without saving anything', async () => {
+test('rejects plaintext and malformed encrypted payloads without saving anything', async () => {
   for (const [field, value] of [
     ['title', '   '],
     ['title', 'x'.repeat(201)],
@@ -183,28 +226,35 @@ test('invalid fields produce validation errors without saving anything', async (
     ['content', 'x'.repeat(100001)],
     ['content', '🌻'.repeat(50001)],
   ]) {
-    const response = await request({ method: 'POST', body: { ...validEntry, [field]: value } });
+    const response = await request({
+      method: 'POST',
+      body: { ...validEntry, [field]: value },
+      rawBody: true,
+    });
     assert.equal(response.status, 400, `${field}: ${String(value).slice(0, 30)}`);
-    assert.ok((await response.json()).errors[field]);
+    assert.ok((await response.json()).errors.encryptedPayload);
   }
   const missingFields = await request({ method: 'POST', body: {} });
   assert.equal(missingFields.status, 400);
-  assert.deepEqual(Object.keys((await missingFields.json()).errors).sort(), [
-    'content',
-    'date',
-    'title',
-  ]);
+  assert.ok((await missingFields.json()).errors.encryptedPayload);
+  const malformedEnvelope = await request({
+    method: 'POST',
+    body: { encryptedPayload: { version: 2, algorithm: 'AES-GCM', iv: 'a', ciphertext: 'b' } },
+  });
+  assert.equal(malformedEnvelope.status, 400);
   assert.equal(stored.length, 0);
 });
 
-test('accepts leap days and Unicode content larger than the authentication body limit', async () => {
+test('accepts encrypted Unicode entries within the request limit', async () => {
   const content = '🌻'.repeat(15000);
   const response = await request({
     method: 'POST',
     body: { ...validEntry, date: '2028-02-29', content },
   });
   assert.equal(response.status, 201);
-  assert.equal((await response.json()).entry.content, content);
+  const { entry } = await response.json();
+  assert.ok(entry.encryptedPayload.ciphertext);
+  assert.equal(entry.content, undefined);
 });
 
 test('oversized requests receive a readable 413 response', async () => {
@@ -220,14 +270,12 @@ test('oversized requests receive a readable 413 response', async () => {
 test('updates the owner’s entry while preserving its ID, owner, and creation date', async () => {
   const created = await request({ method: 'POST', body: validEntry });
   const original = (await created.json()).entry;
-  const content = '  Updated thoughts.\n\nAnother paragraph.  ';
   const response = await request({
     method: 'PUT',
     path: `/${original.id}`,
     body: {
-      title: '  An updated day  ',
+      title: 'An updated day',
       date: '2026-10-14',
-      content,
       user: otherUser,
       _id: otherUser,
       createdAt: '2000-01-01T00:00:00.000Z',
@@ -241,12 +289,63 @@ test('updates the owner’s entry while preserving its ID, owner, and creation d
   assert.equal(entry.updatedAt, stored[0].updatedAt.toISOString());
   assert.ok(Date.parse(entry.updatedAt) >= Date.parse(original.updatedAt));
   assert.notEqual(entry.updatedAt, '2000-01-01T00:00:00.000Z');
-  assert.equal(entry.title, 'An updated day');
-  assert.equal(entry.date, '2026-10-14');
-  assert.equal(entry.content, content);
+  assert.equal(entry.title, undefined);
+  assert.equal(entry.date, undefined);
+  assert.equal(entry.content, undefined);
+  assert.ok(entry.encryptedPayload);
+  assert.equal(stored[0].title, undefined);
+  assert.equal(stored[0].date, undefined);
+  assert.equal(stored[0].content, undefined);
   assert.equal(stored.length, 1);
   assert.equal(stored[0].user.toString(), owner);
   assert.deepEqual((await (await request({ path: `/${original.id}` })).json()).entry, entry);
+});
+
+test('migrates a legacy entry to ciphertext without changing its last-modified timestamp', async () => {
+  const legacyUpdatedAt = new Date('2026-10-14T16:30:00.000Z');
+  const legacy = new Entry({
+    ...validEntry,
+    user: owner,
+    createdAt: new Date('2026-10-13T12:00:00.000Z'),
+    updatedAt: legacyUpdatedAt,
+  });
+  stored.push(legacy);
+
+  const response = await request({
+    method: 'PUT',
+    path: `/${legacy.id}`,
+    body: { ...validEntry, migrateLegacy: true },
+  });
+
+  assert.equal(response.status, 200);
+  const { entry } = await response.json();
+  assert.ok(entry.encryptedPayload);
+  assert.equal(entry.title, undefined);
+  assert.equal(entry.date, undefined);
+  assert.equal(entry.content, undefined);
+  assert.equal(entry.updatedAt, legacyUpdatedAt.toISOString());
+  assert.equal(stored[0].title, undefined);
+  assert.equal(stored[0].date, undefined);
+  assert.equal(stored[0].content, undefined);
+  assert.deepEqual(
+    Entry.findOneAndUpdate.mock.calls[0].arguments[0]['encryptedPayload.ciphertext'],
+    { $exists: false },
+  );
+});
+
+test('repeated legacy migration requests return the already-encrypted entry unchanged', async () => {
+  const created = await request({ method: 'POST', body: validEntry });
+  const original = (await created.json()).entry;
+
+  const response = await request({
+    method: 'PUT',
+    path: `/${original.id}`,
+    body: { ...validEntry, migrateLegacy: true },
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).entry, original);
+  assert.equal(Entry.findOneAndUpdate.mock.callCount(), 0);
 });
 
 test('updating an entry with a removed image list does not retain removed image URLs', async () => {
@@ -262,9 +361,7 @@ test('updating an entry with a removed image list does not retain removed image 
     path: `/${original.id}`,
     body: {
       ...validEntry,
-      images: [
-        'https://res.cloudinary.com/demo/image/upload/v123/muse/entries/keep.jpg',
-      ],
+      images: ['https://res.cloudinary.com/demo/image/upload/v123/muse/entries/keep.jpg'],
     },
   });
 
@@ -296,28 +393,25 @@ test('invalid edits produce field errors and leave the saved entry untouched', a
   const created = await request({ method: 'POST', body: validEntry });
   const original = (await created.json()).entry;
   for (const [field, value] of [
-    ['title', '   '],
-    ['title', 'x'.repeat(201)],
-    ['title', '🌻'.repeat(101)],
-    ['date', '2026-02-30'],
-    ['date', '0000-01-01'],
-    ['date', '2026-10-13T12:00:00Z'],
-    ['content', ' \n '],
-    ['content', {}],
-    ['content', '🌻'.repeat(50001)],
+    ['encryptedPayload', { version: 2, algorithm: 'AES-GCM', iv: 'a', ciphertext: 'b' }],
+    ['encryptedPayload', { version: 1, algorithm: 'AES-CBC', iv: 'a', ciphertext: 'b' }],
+    ['encryptedPayload', { version: 1, algorithm: 'AES-GCM', iv: '', ciphertext: 'b' }],
+    ['encryptedPayload', { version: 1, algorithm: 'AES-GCM', iv: 'a', ciphertext: '' }],
   ]) {
     const response = await request({
       method: 'PUT',
       path: `/${original.id}`,
-      body: { ...validEntry, [field]: value },
+      body: { [field]: value },
+      rawBody: true,
     });
     assert.equal(response.status, 400);
-    assert.ok((await response.json()).errors[field]);
+    assert.ok((await response.json()).errors.encryptedPayload);
   }
   const incomplete = await request({
     method: 'PUT',
     path: `/${original.id}`,
     body: { title: 'Missing fields' },
+    rawBody: true,
   });
   assert.equal(incomplete.status, 400);
   assert.deepEqual((await (await request({ path: `/${original.id}` })).json()).entry, original);
@@ -330,7 +424,7 @@ test('malformed IDs cannot update entries', async () => {
   assert.equal(Entry.findOneAndUpdate.mock.callCount(), 0);
 });
 
-test('the entry list reflects an edited title, preview content, and journal date order', async () => {
+test('the entry list reflects an updated encrypted payload without exposing its contents', async () => {
   const first = await request({ method: 'POST', body: { ...validEntry, date: '2026-10-10' } });
   const original = (await first.json()).entry;
   await request({ method: 'POST', body: validEntry });
@@ -338,8 +432,12 @@ test('the entry list reflects an edited title, preview content, and journal date
   const response = await request({ method: 'PUT', path: `/${original.id}`, body: updated });
   assert.equal(response.status, 200);
   const { entries } = await (await request()).json();
-  assert.equal(entries[0].id, original.id);
-  for (const field of ['title', 'date', 'content']) assert.equal(entries[0][field], updated[field]);
+  const listed = entries.find((entry) => entry.id === original.id);
+  assert.ok(listed);
+  assert.ok(listed.encryptedPayload);
+  assert.equal(listed.title, undefined);
+  assert.equal(listed.date, undefined);
+  assert.equal(listed.content, undefined);
 });
 
 test('permanently deletes only the selected entry and removes it from reading and listing', async () => {
@@ -439,5 +537,6 @@ test('partial updates are not available', async () => {
     assert.equal(response.status, 404);
   }
   assert.equal(stored.length, 1);
-  assert.equal(stored[0].title, validEntry.title);
+  assert.ok(stored[0].encryptedPayload);
+  assert.equal(stored[0].title, undefined);
 });
