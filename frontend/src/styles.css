@@ -268,7 +268,49 @@ a {
   margin: 0;
 }
 
-.journal-heading-group,
+.journal-home-header,
+.journal-deleted-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+.journal-home-header h2 {
+  margin: 0;
+  text-align: center;
+}
+
+.journal-home-header .journal-actions {
+  justify-content: flex-end;
+}
+
+.journal-deleted-heading {
+  grid-column: 2;
+  text-align: center;
+}
+
+.journal-deleted-header .button-link {
+  justify-self: end;
+}
+
+@media (max-width: 760px) {
+  .journal-home-header {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .journal-home-header h2 {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .journal-deleted-header {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .journal-deleted-heading {
+    grid-column: 1;
+  }
+}
+
 .calendar-toolbar,
 .calendar-controls {
   display: flex;

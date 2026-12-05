@@ -63,8 +63,8 @@ export default function RecentlyDeleted() {
       }
     >
       <section className="journal-content" aria-labelledby="deleted-heading">
-        <header className="journal-header">
-          <div>
+        <header className="journal-header journal-deleted-header">
+          <div className="journal-deleted-heading">
             <h2 id="deleted-heading">Recently Deleted</h2>
             <p className="muted">Restore entries within 30 days of deleting them.</p>
           </div>
