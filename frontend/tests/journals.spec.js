@@ -122,6 +122,39 @@ test('creation validates required inputs and saves title, date, and multiline co
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
+test('encrypts an uploaded image before sending it and decrypts it for display', async ({
+  page,
+  api,
+}) => {
+  await gotoUnlocked(page, '/entries/new');
+  await fillEntryForm(page);
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/r2cAAAAASUVORK5CYII=',
+    'base64',
+  );
+  await page.getByLabel('Upload Image').setInputFiles({
+    name: 'private.png',
+    mimeType: 'image/png',
+    buffer: png,
+  });
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const unsavedDialog = page.getByRole('dialog', { name: 'Leave without saving?' });
+  await expect(unsavedDialog).toBeVisible();
+  await unsavedDialog.getByRole('button', { name: 'Stay' }).click();
+  await page.getByRole('button', { name: 'Save entry', exact: true }).click();
+
+  await expect(page).toHaveURL('/entries/created-entry');
+  const image = page.locator('.entry-images img');
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((element) => element.naturalWidth)).toBe(1);
+
+  const uploadedFile = api.calls('POST', '/api/entries')[0].body.files[0];
+  expect(uploadedFile.fileName).toBe('encrypted-image-1.bin');
+  expect(uploadedFile.mimeType).toBe('application/octet-stream');
+  expect(Buffer.from(uploadedFile.bytes, 'base64').subarray(0, 8).toString()).toBe('MUSEIMG1');
+  expect(api.calls('GET', '/api/entries/created-entry/images/0')).toHaveLength(1);
+});
+
 test('a failed creation links field errors to inputs and preserves the draft for retry', async ({
   page,
   api,

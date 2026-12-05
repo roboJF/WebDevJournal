@@ -17,6 +17,16 @@ async function readRequestBody(request) {
   const form = await new Response(request.postDataBuffer(), {
     headers: { 'content-type': contentType },
   }).formData();
+  const files = await Promise.all(
+    [...form]
+      .filter(([, value]) => typeof value !== 'string')
+      .map(async ([name, file]) => ({
+        name,
+        fileName: file.name,
+        mimeType: file.type,
+        bytes: Buffer.from(await file.arrayBuffer()).toString('base64'),
+      })),
+  );
   // The retained image list is a text field, separate from any files with the same name.
   const fields = Object.fromEntries([...form].filter(([, value]) => typeof value === 'string'));
   if (fields.images !== undefined) fields.images = JSON.parse(fields.images);
@@ -26,7 +36,7 @@ async function readRequestBody(request) {
   if (fields.migrateLegacy !== undefined) {
     fields.migrateLegacy = fields.migrateLegacy === 'true';
   }
-  return fields;
+  return { ...fields, files };
 }
 
 export const test = base.extend({
@@ -40,6 +50,7 @@ export const test = base.extend({
         user: { id: 'test-user', username: 'journaler' },
         entries: [structuredClone(savedEntry)],
         encryptionSetup: null,
+        encryptedImages: new Map(),
         calls: (method, path) =>
           requests.filter((request) => request.method === method && request.path === path),
         respondNext(method, path, response) {
@@ -117,9 +128,28 @@ export const test = base.extend({
         if (method === 'GET' && path === '/api/entries') {
           return reply(200, { entries: state.entries });
         }
+        const imageMatch = path.match(/^\/api\/entries\/([^/]+)\/images\/(\d+)$/);
+        if (imageMatch && method === 'GET') {
+          const entry = state.entries.find((item) => item.id === decodeURIComponent(imageMatch[1]));
+          const imageUrl = entry?.images?.[Number(imageMatch[2])];
+          const bytes = state.encryptedImages.get(imageUrl);
+          if (!bytes) return reply(404, { message: 'Journal image not found.' });
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/octet-stream',
+            body: bytes,
+          });
+        }
         if (method === 'POST' && path === '/api/entries') {
+          const images = body.files.map((file) => {
+            const imageUrl = `https://res.cloudinary.com/test/raw/upload/v1/muse/entries/${state.encryptedImages.size}.bin`;
+            state.encryptedImages.set(imageUrl, Buffer.from(file.bytes, 'base64'));
+            return imageUrl;
+          });
+          const { files, ...fields } = body;
           const entry = {
-            ...body,
+            ...fields,
+            images,
             id: 'created-entry',
             createdAt: '2026-10-14T12:00:00Z',
             updatedAt: '2026-10-14T12:00:00Z',
@@ -132,8 +162,16 @@ export const test = base.extend({
           const entry = state.entries.find((item) => item.id === decodeURIComponent(match[1]));
           if (!entry) return reply(404, { message: 'Journal entry not found.' });
           if (method === 'PUT') {
-            const { migrateLegacy, ...update } = body;
+            const { migrateLegacy, files, ...update } = body;
             Object.assign(entry, update);
+            if (files.length) {
+              const addedImages = files.map((file) => {
+                const imageUrl = `https://res.cloudinary.com/test/raw/upload/v1/muse/entries/${state.encryptedImages.size}.bin`;
+                state.encryptedImages.set(imageUrl, Buffer.from(file.bytes, 'base64'));
+                return imageUrl;
+              });
+              entry.images = [...(update.images || entry.images), ...addedImages];
+            }
             if (!migrateLegacy) entry.updatedAt = '2026-10-14T18:45:00Z';
             if (body.encryptedPayload) {
               delete entry.title;

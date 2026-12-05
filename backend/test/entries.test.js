@@ -130,6 +130,7 @@ async function request({ method = 'GET', body, rawBody = false, user = owner, pa
 test('all entry operations require login', async () => {
   assert.equal((await request({ user: null })).status, 401);
   assert.equal((await request({ user: null, path: `/${owner}` })).status, 401);
+  assert.equal((await request({ user: null, path: `/${owner}/images/0` })).status, 401);
   assert.equal((await request({ method: 'POST', user: null, body: validEntry })).status, 401);
   assert.equal(
     (await request({ method: 'PUT', user: null, path: `/${owner}`, body: validEntry })).status,
@@ -137,6 +138,60 @@ test('all entry operations require login', async () => {
   );
   assert.equal(stored.length, 0);
   assert.equal((await request({ method: 'DELETE', user: null, path: `/${owner}` })).status, 401);
+});
+
+test('encrypted image bytes are fetched only for the owning user', async () => {
+  const created = await request({ method: 'POST', body: validEntry });
+  const saved = (await created.json()).entry;
+  const imageUrl =
+    'https://res.cloudinary.com/demo/raw/upload/v123/muse/entries/encrypted-image.bin';
+  const imageBytes = Buffer.concat([Buffer.from('MUSEIMG1'), Buffer.alloc(40, 1)]);
+  stored[0].images = [imageUrl];
+  const originalFetch = globalThis.fetch;
+  let cloudinaryFetchCount = 0;
+  mock.method(globalThis, 'fetch', async (url, ...args) => {
+    if (url === imageUrl) {
+      cloudinaryFetchCount += 1;
+      return new Response(imageBytes, { status: 200 });
+    }
+    return originalFetch(url, ...args);
+  });
+
+  const response = await request({ path: `/${saved.id}/images/0` });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /application\/octet-stream/);
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), imageBytes);
+
+  const unauthorized = await request({
+    user: otherUser,
+    path: `/${saved.id}/images/0`,
+  });
+  assert.equal(unauthorized.status, 404);
+  assert.deepEqual(await unauthorized.json(), { message: 'Journal image not found.' });
+  assert.equal(cloudinaryFetchCount, 1);
+});
+
+test('rejects plaintext and malformed encrypted image uploads before storage', async () => {
+  for (const [mimeType, bytes] of [
+    ['image/png', 'plaintext image'],
+    ['application/octet-stream', 'not an encrypted image'],
+  ]) {
+    const form = new FormData();
+    const payload = await encryptTestEntry(validEntry);
+    form.append('encryptedPayload', JSON.stringify(payload.encryptedPayload));
+    form.append('images', new Blob([bytes], { type: mimeType }), 'image.bin');
+
+    const response = await fetch(base, {
+      method: 'POST',
+      headers: { Cookie: `muse_test_token=${signToken(owner)}` },
+      body: form,
+    });
+
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { message: 'Images must be encrypted before upload.' });
+    assert.equal(stored.length, 0);
+  }
 });
 
 test('reads a saved entry by ID with its encrypted payload', async () => {

@@ -14,6 +14,7 @@ const {
   unwrapEncryptionKey,
 } = await import('./crypto.js');
 const { encryptEntry, decryptEntry } = await import('./entryEncryption.js');
+const { encryptImage, decryptImage } = await import('./imageEncryption.js');
 
 test('encrypts and decrypts an entry payload without unrelated fields', async () => {
   const key = await generateEncryptionKey();
@@ -86,4 +87,21 @@ test('uses a fresh IV for each encryption and verifies key wrapping', async () =
   assert.notEqual(encrypted.iv, encryptedAgain.iv);
   assert.equal(await decryptData(encrypted, recoveredKey), plaintext);
   await assert.rejects(unwrapEncryptionKey(wrappedKey, await deriveKey('wrong passphrase', salt)));
+});
+
+test('encrypts image bytes with a fresh IV and restores the original MIME type', async () => {
+  const key = await generateEncryptionKey();
+  const image = new Blob([new Uint8Array([0, 1, 2, 255])], { type: 'image/png' });
+  const encrypted = await encryptImage(image, key);
+  const encryptedAgain = await encryptImage(image, key);
+  const decrypted = await decryptImage(encrypted, key);
+
+  assert.equal(new TextDecoder().decode(encrypted.slice(0, 8)), 'MUSEIMG1');
+  assert.notDeepEqual(encrypted.slice(8, 20), encryptedAgain.slice(8, 20));
+  assert.equal(decrypted.type, 'image/png');
+  assert.deepEqual(new Uint8Array(await decrypted.arrayBuffer()), new Uint8Array([0, 1, 2, 255]));
+  await assert.rejects(decryptImage(encrypted, await generateEncryptionKey()));
+
+  encrypted[encrypted.length - 1] ^= 1;
+  await assert.rejects(decryptImage(encrypted, key));
 });

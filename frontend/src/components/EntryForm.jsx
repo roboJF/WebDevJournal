@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { encryptEntry } from '../utils/entryEncryption.js';
+import { encryptImage } from '../utils/imageEncryption.js';
 import Field from './Field.jsx';
+import JournalImage from './JournalImage.jsx';
 
 function today() {
   const now = new Date();
@@ -44,11 +46,14 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
     };
   }, [onDirtyChange]);
 
-  function update(event) {
-    const next = { ...form, [event.target.name]: event.target.value };
+  function updateForm(next) {
     // Update the guard in the same event so an immediate Back/Cancel sees the latest values.
     onDirtyChange(Object.keys(initialForm).some((key) => next[key] !== initialForm[key]));
     setForm(next);
+  }
+
+  function update(event) {
+    updateForm({ ...form, [event.target.name]: event.target.value });
   }
 
   async function onSubmit(event) {
@@ -59,13 +64,21 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
     setSubmitting(true);
     try {
       const encryptedPayload = await encryptEntry(form, encryptionKey);
+      const encryptedImages = await Promise.all(
+        form.newImages.map(async (file, index) => {
+          const bytes = await encryptImage(file, encryptionKey);
+          return new File([bytes], `encrypted-image-${index + 1}.bin`, {
+            type: 'application/octet-stream',
+          });
+        }),
+      );
       const { entry } = editing
         ? await api.updateEntry(
             initialEntry.id,
             { encryptedPayload, images: form.images },
-            form.newImages,
+            encryptedImages,
           )
-        : await api.createEntry({ encryptedPayload, images: [] }, form.newImages);
+        : await api.createEntry({ encryptedPayload, images: [] }, encryptedImages);
       onSaved(entry);
     } catch (err) {
       if (!mountedRef.current) return;
@@ -126,16 +139,21 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
 
               {form.images.map((url) => (
                 <div className="existing-image" key={url}>
-                  <img src={url} alt="Journal entry attachment" />
+                  <JournalImage
+                    url={url}
+                    entryId={initialEntry.id}
+                    imageIndex={(initialEntry.images || []).indexOf(url)}
+                    alt="Journal entry attachment"
+                  />
 
                   <button
                     type="button"
                     className="danger-button"
                     onClick={() =>
-                      setForm((current) => ({
-                        ...current,
-                        images: current.images.filter((imageUrl) => imageUrl !== url),
-                      }))
+                      updateForm({
+                        ...form,
+                        images: form.images.filter((imageUrl) => imageUrl !== url),
+                      })
                     }
                   >
                     Remove
@@ -150,12 +168,7 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
             type="file"
             accept="image/*"
             multiple
-            onChange={(event) =>
-              setForm((current) => ({
-                ...current,
-                newImages: Array.from(event.target.files),
-              }))
-            }
+            onChange={(event) => updateForm({ ...form, newImages: Array.from(event.target.files) })}
           />
           <div className="entry-form-actions">
             <button type="submit">

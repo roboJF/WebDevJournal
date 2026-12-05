@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import Window from '../components/Window.jsx';
 import EntryForm from '../components/EntryForm.jsx';
 import DeleteEntryDialog from '../components/DeleteEntryDialog.jsx';
+import JournalImage from '../components/JournalImage.jsx';
 import { formatEntryDate, formatEntryTimestamp } from '../utils/entries.js';
 import { decryptEntryRecord, encryptEntry } from '../utils/entryEncryption.js';
 import useUnsavedChanges from '../hooks/useUnsavedChanges.jsx';
@@ -106,9 +107,11 @@ export default function JournalEntry({ editing = false }) {
         {entry.images && entry.images.length > 0 && (
           <div className="entry-images">
             {entry.images.map((url, index) => (
-              <img
+              <JournalImage
                 key={url}
-                src={url}
+                url={url}
+                entryId={entry.id}
+                imageIndex={index}
                 alt={`Journal entry attachment ${index + 1}`}
                 loading="lazy"
               />

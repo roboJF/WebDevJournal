@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { randomUUID } from 'node:crypto';
 import { Entry } from '../models/Entry.js';
 import { ObjectId } from 'mongodb';
 import { Readable } from 'stream';
@@ -51,6 +52,50 @@ export async function getEntry(req, res, next) {
   }
 }
 
+export async function getEntryImage(req, res, next) {
+  try {
+    const { entryId, imageIndex } = req.params;
+    const index = /^\d+$/.test(imageIndex) ? Number(imageIndex) : -1;
+    if (!mongoose.isObjectIdOrHexString(entryId) || !Number.isSafeInteger(index) || index < 0) {
+      return res.status(404).json({ message: 'Journal image not found.' });
+    }
+
+    const entry = await Entry.findOne({ _id: entryId, user: req.user.id });
+    const imageUrl = entry?.images?.[index];
+    if (typeof imageUrl !== 'string' || !isEncryptedImageUrl(imageUrl)) {
+      return res.status(404).json({ message: 'Journal image not found.' });
+    }
+
+    const imageResponse = await fetch(imageUrl);
+    if (!imageResponse.ok) {
+      throw new Error('Could not retrieve encrypted image from storage.');
+    }
+
+    const imageBytes = Buffer.from(await imageResponse.arrayBuffer());
+    return res
+      .status(200)
+      .set('Cache-Control', 'private, no-store')
+      .set('X-Content-Type-Options', 'nosniff')
+      .type('application/octet-stream')
+      .send(imageBytes);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+function isEncryptedImageUrl(value) {
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === 'https:' &&
+      url.hostname === 'res.cloudinary.com' &&
+      url.pathname.includes('/raw/upload/')
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function uploadImages(files = []) {
   return Promise.all(
     files.map(
@@ -59,11 +104,8 @@ async function uploadImages(files = []) {
           const stream = cloudinary.uploader.upload_stream(
             {
               folder: 'muse/entries',
-              resource_type: 'image',
-              transformation: [
-                { width: 1600, height: 1600, crop: 'limit' },
-                { quality: 'auto', fetch_format: 'auto' },
-              ],
+              resource_type: 'raw',
+              public_id: `${randomUUID()}.bin`,
             },
             (error, result) => {
               if (error) {
@@ -83,7 +125,8 @@ async function uploadImages(files = []) {
 function getCloudinaryPublicId(url) {
   try {
     const pathname = new URL(url).pathname;
-    const marker = '/image/upload/';
+    const resourceType = pathname.includes('/raw/upload/') ? 'raw' : 'image';
+    const marker = `/${resourceType}/upload/`;
     const markerIndex = pathname.indexOf(marker);
     if (markerIndex === -1) return null;
 
@@ -95,7 +138,7 @@ function getCloudinaryPublicId(url) {
 
     const fileName = parts.pop();
     if (!fileName) return null;
-    parts.push(fileName.replace(/\.[^/.]+$/, ''));
+    parts.push(resourceType === 'raw' ? fileName : fileName.replace(/\.[^/.]+$/, ''));
     return parts.join('/') || null;
   } catch {
     return null;
@@ -109,7 +152,9 @@ async function deleteCloudinaryImages(urls) {
     urls.map(async (url) => {
       const publicId = getCloudinaryPublicId(url);
       if (!publicId) return;
-      await cloudinary.uploader.destroy(publicId, { resource_type: 'image' });
+      await cloudinary.uploader.destroy(publicId, {
+        resource_type: new URL(url).pathname.includes('/raw/upload/') ? 'raw' : 'image',
+      });
     }),
   );
 }

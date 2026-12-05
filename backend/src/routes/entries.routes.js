@@ -5,12 +5,13 @@ import {
   listEntries,
   createEntry,
   getEntry,
+  getEntryImage,
   updateEntry,
   deleteEntry,
 } from '../controllers/entries.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
-import { upload } from '../middleware/upload.js';
+import { upload, validateImageUploads } from '../middleware/upload.js';
 
 const router = Router();
 
@@ -62,9 +63,24 @@ const encryptedPayloadRule = body('encryptedPayload')
 const entryRules = [encryptedPayloadRule];
 
 router.get('/', listEntries);
+router.get('/:entryId/images/:imageIndex', getEntryImage);
 router.get('/:entryId', getEntry);
-router.post('/', upload.array('images', 5), entryRules, validate, createEntry);
-router.put('/:entryId', upload.array('images', 5), entryRules, validate, updateEntry);
+router.post(
+  '/',
+  upload.array('images', 5),
+  validateImageUploads,
+  entryRules,
+  validate,
+  createEntry,
+);
+router.put(
+  '/:entryId',
+  upload.array('images', 5),
+  validateImageUploads,
+  entryRules,
+  validate,
+  updateEntry,
+);
 router.delete('/:entryId', deleteEntry);
 
 export default router;

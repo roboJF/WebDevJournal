@@ -71,6 +71,24 @@ async function multipartRequest(path, { method = 'POST', fields = {}, files = []
   return data;
 }
 
+async function binaryRequest(path) {
+  let res;
+  try {
+    res = await fetch(`${BASE}/api${path}`, {
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiError(0, 'Could not reach the server. Check your connection and try again.');
+  }
+
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(res.status, data?.message || 'Something went wrong.');
+  }
+
+  return res.arrayBuffer();
+}
+
 export const api = {
   register: (username, password) =>
     request('/auth/register', { method: 'POST', body: { username, password } }),
@@ -80,6 +98,10 @@ export const api = {
   me: () => request('/auth/me'),
   entries: () => request('/entries'),
   entry: (id) => request(`/entries/${encodeURIComponent(id)}`),
+  encryptedImage: (entryId, imageIndex) =>
+    binaryRequest(
+      `/entries/${encodeURIComponent(entryId)}/images/${encodeURIComponent(imageIndex)}`,
+    ),
   createEntry: (entry, files) =>
     multipartRequest('/entries', {
       method: 'POST',

@@ -12,14 +12,29 @@ export { cloudinary };
 export const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 5 * 1024 * 1024,
+    fileSize: 5 * 1024 * 1024 + 1024,
     files: 5,
   },
   fileFilter: (_req, file, callback) => {
-    if (file.mimetype.startsWith('image/')) {
+    if (file.mimetype.startsWith('image/') || file.mimetype === 'application/octet-stream') {
       callback(null, true);
     } else {
       callback(new Error('Only image files are allowed.'));
     }
   },
 });
+
+export function validateImageUploads(req, res, next) {
+  const magic = Buffer.from('MUSEIMG1');
+  const invalidEncryptedImage = (req.files || []).some(
+    (file) =>
+      file.mimetype !== 'application/octet-stream' ||
+      file.buffer.length < magic.length + 12 + 16 ||
+      !file.buffer.subarray(0, magic.length).equals(magic),
+  );
+
+  if (invalidEncryptedImage) {
+    return res.status(400).json({ message: 'Images must be encrypted before upload.' });
+  }
+  return next();
+}

@@ -8,7 +8,7 @@ export async function generateEncryptionKey() {
 
     return await cryptoAPI.subtle.generateKey(
         {
-            name: "AES-GCM",
+            name: 'AES-GCM',
             length: 256,
         },
         true,
@@ -17,7 +17,7 @@ export async function generateEncryptionKey() {
 
 }
 
-function generateIV() {
+export function generateIV() {
     return cryptoAPI.getRandomValues(new Uint8Array(12));
 }
 
@@ -190,7 +190,7 @@ export async function decryptData(encryptedObject, key) {
 
   const decryptedData = await cryptoAPI.subtle.decrypt(
     {
-      name: 'AES-GCM',
+      name: "AES-GCM",
       iv,
     },
     key,
