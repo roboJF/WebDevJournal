@@ -93,18 +93,20 @@ The app reads everything from env vars, so moving to a host is just setting them
 
 ## API
 
-| Method | Path                    | Body                       | Result                                                 |
-| ------ | ----------------------- | -------------------------- | ------------------------------------------------------ |
-| POST   | `/api/auth/register`    | `{ username, password }`   | `201 { user }` + auth cookie                           |
-| POST   | `/api/auth/login`       | `{ username, password }`   | `200 { user }` + auth cookie                           |
-| POST   | `/api/auth/logout`      |                            | `200`, cookie cleared                                  |
-| GET    | `/api/auth/me`          |                            | `200 { user }` or `401`                                |
-| GET    | `/api/health`           |                            | `200 { status: "ok" }`                                 |
-| GET    | `/api/entries`          |                            | `200 { entries }`, current user's entries              |
-| GET    | `/api/entries/:entryId` |                            | `200 { entry }`, current user's entry or `404`         |
-| POST   | `/api/entries`          | `{ title, date, content }` | `201 { entry }`                                        |
-| PUT    | `/api/entries/:entryId` | `{ title, date, content }` | `200 { entry }`, current user's updated entry or `404` |
-| DELETE | `/api/entries/:entryId` |                            | `204`, permanently deleted, or `404`                   |
+| Method | Path                            | Body                       | Result                                                             |
+| ------ | ------------------------------- | -------------------------- | ------------------------------------------------------------------ |
+| POST   | `/api/auth/register`            | `{ username, password }`   | `201 { user }` + auth cookie                                       |
+| POST   | `/api/auth/login`               | `{ username, password }`   | `200 { user }` + auth cookie                                       |
+| POST   | `/api/auth/logout`              |                            | `200`, cookie cleared                                              |
+| GET    | `/api/auth/me`                  |                            | `200 { user }` or `401`                                            |
+| GET    | `/api/health`                   |                            | `200 { status: "ok" }`                                             |
+| GET    | `/api/entries`                  |                            | `200 { entries }`, current user's entries                          |
+| GET    | `/api/entries/:entryId`         |                            | `200 { entry }`, current user's entry or `404`                     |
+| POST   | `/api/entries`                  | `{ title, date, content }` | `201 { entry }`                                                    |
+| PUT    | `/api/entries/:entryId`         | `{ title, date, content }` | `200 { entry }`, current user's updated entry or `404`             |
+| DELETE | `/api/entries/:entryId`         |                            | `204`, moved to Recently Deleted, or `404`                         |
+| GET    | `/api/entries/recently-deleted` |                            | `200 { entries }` with titles, journal dates, and expiration times |
+| POST   | `/api/entries/:entryId/restore` |                            | `200 { entry }`, restored, or `404`                                |
 
 Errors look like `{ message, errors?: { field: message } }`.
 
@@ -125,8 +127,11 @@ dialog with Stay and Leave without saving. This covers Cancel, back links, brows
 within the app, and logging out. Refreshing, closing the tab, or leaving the site uses the browser's
 standard unsaved-changes warning when supported. Unchanged forms and successful saves do not warn.
 Delete is available in each preview's three-dot menu and beside Edit on the full entry page.
-A confirmation dialog names the entry and offers Cancel or Delete entry. Deletion permanently
-removes the entry; there is no trash, recovery period, or restore feature. Only the owner can delete it.
+A confirmation dialog names the entry and offers Cancel or Delete entry. Deleted entries disappear
+from the list and calendar. The owner can restore an entry and its images from Recently Deleted
+within 30 days, keeping its original journal date and timestamps. The API blocks recovery at
+expiration. On startup and approximately once a minute while running, the backend purges expired
+entries and their Cloudinary attachments, retrying failed attachment cleanup on a later pass.
 After a successful deletion, an Entry deleted popup appears in the same dialog. Select OK to dismiss
 it and update the list, or return to the list if the entry was deleted from its full page.
 

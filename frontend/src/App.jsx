@@ -11,6 +11,7 @@ import ProtectedRoute from './components/ProtectedRoute.jsx';
 import Home from './pages/Home.jsx';
 import JournalEntry from './pages/JournalEntry.jsx';
 import NewEntry from './pages/NewEntry.jsx';
+import RecentlyDeleted from './pages/RecentlyDeleted.jsx';
 import Login from './pages/Login.jsx';
 import Register from './pages/Register.jsx';
 
@@ -37,6 +38,14 @@ const router = createBrowserRouter(
         element={
           <ProtectedRoute>
             <NewEntry />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/entries/recently-deleted"
+        element={
+          <ProtectedRoute>
+            <RecentlyDeleted />
           </ProtectedRoute>
         }
       />

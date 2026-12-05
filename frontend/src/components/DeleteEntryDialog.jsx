@@ -65,7 +65,7 @@ export default function DeleteEntryDialog({ entry, returnFocus, onDeleted, onCan
         {deleted ? (
           <>
             <p id={descriptionId}>
-              <strong>{entry.title}</strong> has been permanently deleted.
+              <strong>{entry.title}</strong> was moved to Recently Deleted.
             </p>
             <button type="button" ref={acknowledgeRef} onClick={finishDeletion}>
               OK
@@ -74,8 +74,8 @@ export default function DeleteEntryDialog({ entry, returnFocus, onDeleted, onCan
         ) : (
           <>
             <p id={descriptionId}>
-              Are you sure you want to permanently delete <strong>{entry.title}</strong>? This
-              cannot be undone.
+              Move <strong>{entry.title}</strong> to Recently Deleted? You can restore it within 30
+              days. After that, Muse permanently deletes it.
             </p>
             {error && (
               <p className="alert" role="alert">
