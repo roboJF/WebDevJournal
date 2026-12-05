@@ -17,6 +17,7 @@ Object.assign(process.env, {
 
 const { default: app } = await import('../src/app.js');
 const { signToken } = await import('../src/utils/token.js');
+const { purgeExpiredEntries } = await import('../src/controllers/entries.controller.js');
 const server = app.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const base = `http://127.0.0.1:${server.address().port}/api/entries`;
@@ -29,6 +30,18 @@ const validEntry = {
 };
 let stored;
 
+function matches(entry, query) {
+  return (
+    (!query._id || entry.id === query._id.toString()) &&
+    (!query.user || entry.user.toString() === query.user) &&
+    (query.expiresAt === null ? !entry.expiresAt : true) &&
+    (!query.expiresAt?.$gt || entry.expiresAt > query.expiresAt.$gt) &&
+    (!query.expiresAt?.$lte || (entry.expiresAt && entry.expiresAt <= query.expiresAt.$lte)) &&
+    (!(query.expiresAt instanceof Date) || +entry.expiresAt === +query.expiresAt) &&
+    (!query.purging?.$ne || !entry.purging)
+  );
+}
+
 beforeEach(() => {
   stored = [];
   mock.method(User, 'findById', async (id) => ({ id }));
@@ -40,38 +53,43 @@ beforeEach(() => {
     return entry;
   });
   mock.method(Entry, 'find', (query) => ({
-    sort: async (order) => {
+    select: () => ({ cursor: () => stored.filter((entry) => matches(entry, query)) }),
+    sort: (order) => {
+      const found = stored.filter((entry) => matches(entry, query));
+      if (order.expiresAt) {
+        return {
+          select: () => ({ lean: async () => found.sort((a, b) => b.expiresAt - a.expiresAt) }),
+        };
+      }
       assert.deepEqual(order, { date: -1, createdAt: -1 });
-      return stored
-        .filter((entry) => entry.user.toString() === query.user)
-        .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+      return found.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
     },
   }));
   mock.method(
     Entry,
     'findOne',
-    async (query) =>
-      stored.find((entry) => entry.id === query._id && entry.user.toString() === query.user) ||
-      null,
+    async (query) => stored.find((entry) => matches(entry, query)) ?? null,
   );
-  mock.method(Entry, 'findOneAndUpdate', async (query, update, options) => {
-    assert.deepEqual(options, { returnDocument: 'after', runValidators: true });
-    const index = stored.findIndex(
-      (entry) => entry.id === query._id && entry.user.toString() === query.user,
-    );
-    if (index === -1) return null;
-    const updated = new Entry({ ...stored[index].toObject(), ...update.$set });
-    await updated.validate();
-    updated.updatedAt = new Date();
-    stored[index] = updated;
-    return updated;
+  mock.method(Entry, 'findOneAndUpdate', (query, update, options) => {
+    const execute = async () => {
+      const index = stored.findIndex((entry) => matches(entry, query));
+      if (index === -1) return null;
+      const previous = stored[index];
+      const data = { ...previous.toObject(), ...update.$set };
+      for (const field of Object.keys(update.$unset ?? {})) delete data[field];
+      const updated = new Entry(data);
+      if (options.runValidators) await updated.validate();
+      if (options.timestamps !== false) updated.updatedAt = new Date();
+      stored[index] = updated;
+      return options.returnDocument === 'after' ? updated : previous;
+    };
+    const result = execute();
+    result.select = () => result;
+    return result;
   });
-  mock.method(Entry, 'findOneAndDelete', async (query) => {
-    const index = stored.findIndex(
-      (entry) => entry.id === query._id && entry.user.toString() === query.user,
-    );
-    if (index === -1) return null;
-    return stored.splice(index, 1)[0];
+  mock.method(Entry, 'deleteOne', async (query) => {
+    const index = stored.findIndex((entry) => matches(entry, query));
+    if (index !== -1) stored.splice(index, 1);
   });
 });
 
@@ -99,6 +117,11 @@ test('all entry operations require login', async () => {
   );
   assert.equal(stored.length, 0);
   assert.equal((await request({ method: 'DELETE', user: null, path: `/${owner}` })).status, 401);
+  assert.equal((await request({ user: null, path: '/recently-deleted' })).status, 401);
+  assert.equal(
+    (await request({ method: 'POST', user: null, path: `/${owner}/restore` })).status,
+    401,
+  );
 });
 
 test('reads a saved entry by ID with its complete content', async () => {
@@ -262,9 +285,7 @@ test('updating an entry with a removed image list does not retain removed image 
     path: `/${original.id}`,
     body: {
       ...validEntry,
-      images: [
-        'https://res.cloudinary.com/demo/image/upload/v123/muse/entries/keep.jpg',
-      ],
+      images: ['https://res.cloudinary.com/demo/image/upload/v123/muse/entries/keep.jpg'],
     },
   });
 
@@ -342,7 +363,7 @@ test('the entry list reflects an edited title, preview content, and journal date
   for (const field of ['title', 'date', 'content']) assert.equal(entries[0][field], updated[field]);
 });
 
-test('permanently deletes only the selected entry and removes it from reading and listing', async () => {
+test('moves an entry to Recently Deleted and only lets its owner restore it intact', async () => {
   const created = await request({ method: 'POST', body: validEntry });
   const entry = (await created.json()).entry;
   const otherCreated = await request({
@@ -350,11 +371,16 @@ test('permanently deletes only the selected entry and removes it from reading an
     body: { ...validEntry, title: 'Keep this entry' },
   });
   const kept = (await otherCreated.json()).entry;
+  const images = ['https://res.cloudinary.com/demo/image/upload/v123/muse/entries/keep.jpg'];
+  stored[0].images = images;
+  const before = Date.now();
   const response = await request({ method: 'DELETE', path: `/${entry.id}` });
   assert.equal(response.status, 204);
   assert.equal(await response.text(), '');
-  assert.equal(stored.length, 1);
-  assert.equal(stored[0].id, kept.id);
+  assert.equal(stored.length, 2);
+  const retentionMs = 30 * 24 * 60 * 60 * 1000;
+  assert.ok(+stored[0].expiresAt >= before + retentionMs);
+  assert.ok(+stored[0].expiresAt <= Date.now() + retentionMs);
   assert.equal((await request({ path: `/${entry.id}` })).status, 404);
   assert.equal(
     (await request({ method: 'PUT', path: `/${entry.id}`, body: validEntry })).status,
@@ -365,6 +391,47 @@ test('permanently deletes only the selected entry and removes it from reading an
     (await (await request()).json()).entries.map((item) => item.id),
     [kept.id],
   );
+  const deleted = await request({ path: '/recently-deleted' });
+  assert.equal(deleted.status, 200);
+  assert.deepEqual((await deleted.json()).entries, [
+    {
+      id: entry.id,
+      title: entry.title,
+      date: entry.date,
+      expiresAt: stored[0].expiresAt.toISOString(),
+    },
+  ]);
+  const others = await request({ path: '/recently-deleted', user: otherUser });
+  assert.deepEqual((await others.json()).entries, []);
+  const restore = { method: 'POST', path: `/${entry.id}/restore` };
+  assert.equal((await request({ ...restore, user: otherUser })).status, 404);
+  const restored = await request(restore);
+  assert.equal(restored.status, 200);
+  assert.deepEqual((await restored.json()).entry, { ...entry, images });
+  assert.equal((await request(restore)).status, 404);
+  assert.deepEqual((await (await request({ path: '/recently-deleted' })).json()).entries, []);
+});
+
+test('expired entries cannot be restored and the cleanup removes only expired entries', async () => {
+  const expired = new Entry({ ...validEntry, user: owner, expiresAt: new Date(Date.now() - 1) });
+  const recoverable = new Entry({
+    ...validEntry,
+    user: owner,
+    expiresAt: new Date(Date.now() + 60_000),
+  });
+  const active = new Entry({ ...validEntry, user: owner });
+  stored.push(expired, recoverable, active);
+  const deleted = await request({ path: '/recently-deleted' });
+  assert.deepEqual(
+    (await deleted.json()).entries.map(({ id }) => id),
+    [recoverable.id],
+  );
+  assert.equal((await request({ method: 'POST', path: `/${expired.id}/restore` })).status, 404);
+  await purgeExpiredEntries();
+  assert.deepEqual(
+    stored.map(({ id }) => id),
+    [recoverable.id, active.id],
+  );
 });
 
 test('logged-out users cannot delete an existing entry', async () => {
@@ -372,7 +439,7 @@ test('logged-out users cannot delete an existing entry', async () => {
   const entry = (await created.json()).entry;
   const response = await request({ method: 'DELETE', user: null, path: `/${entry.id}` });
   assert.equal(response.status, 401);
-  assert.equal(Entry.findOneAndDelete.mock.callCount(), 0);
+  assert.equal(Entry.findOneAndUpdate.mock.callCount(), 0);
   assert.equal(stored.length, 1);
 });
 
@@ -396,13 +463,13 @@ test('another user’s entry and a missing entry return identical deletion error
 test('malformed entry IDs cannot delete data', async () => {
   const response = await request({ method: 'DELETE', path: '/not-an-entry-id' });
   assert.equal(response.status, 404);
-  assert.equal(Entry.findOneAndDelete.mock.callCount(), 0);
+  assert.equal(Entry.findOneAndUpdate.mock.callCount(), 0);
 });
 
 test('a failed deletion returns an error and leaves the entry intact', async () => {
   const created = await request({ method: 'POST', body: validEntry });
   const original = (await created.json()).entry;
-  Entry.findOneAndDelete.mock.mockImplementation(async () => {
+  Entry.findOneAndUpdate.mock.mockImplementation(async () => {
     throw new Error('Database unavailable');
   });
   mock.method(console, 'error', () => {});

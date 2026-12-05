@@ -82,9 +82,14 @@ export default function Home() {
               <p className="muted">A space for your thoughts and memories.</p>
             </div>
           </div>
-          <Link className="button-link" to="/entries/new" ref={newEntryRef}>
-            New entry
-          </Link>
+          <div className="journal-actions">
+            <Link className="button-link" to="/entries/recently-deleted">
+              Recently Deleted
+            </Link>
+            <Link className="button-link" to="/entries/new" ref={newEntryRef}>
+              New entry
+            </Link>
+          </div>
         </header>
         {loading ? (
           <p className="loading" role="status">

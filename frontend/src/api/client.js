@@ -84,6 +84,8 @@ export const api = {
   logout: () => request('/auth/logout', { method: 'POST' }),
   me: () => request('/auth/me'),
   entries: () => request('/entries'),
+  deletedEntries: () => request('/entries/recently-deleted'),
+  restoreEntry: (id) => request(`/entries/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
   entry: (id) => request(`/entries/${encodeURIComponent(id)}`),
   createEntry: (entry, files) =>
   multipartRequest('/entries', {

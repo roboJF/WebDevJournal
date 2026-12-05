@@ -180,10 +180,11 @@ test('entry menus support keyboard navigation, Escape, and outside clicks', asyn
   await expect(page.getByRole('menu')).toHaveCount(0);
 });
 
-test('home deletion requires confirmation and acknowledges success before updating the list', async ({
+test('deletion hides an entry from the list and calendar until the owner restores it', async ({
   page,
   api,
 }) => {
+  await page.clock.setFixedTime(new Date('2026-10-14T16:00:00Z'));
   await page.goto('/');
   const trigger = page.getByRole('button', { name: `Actions for ${savedEntry.title}` });
   async function openDelete() {
@@ -205,7 +206,7 @@ test('home deletion requires confirmation and acknowledges success before updati
   await openDelete();
   await confirmation.getByRole('button', { name: 'Delete entry', exact: true }).click();
   const success = page.getByRole('dialog', { name: 'Entry deleted' });
-  await expect(success).toContainText(`${savedEntry.title} has been permanently deleted.`);
+  await expect(success).toContainText(`${savedEntry.title} was moved to Recently Deleted.`);
   await expect(success.getByRole('button', { name: 'OK' })).toBeFocused();
   expect(api.calls('DELETE', '/api/entries/entry-1')).toHaveLength(1);
   // The list changes when the user acknowledges the success popup.
@@ -214,6 +215,20 @@ test('home deletion requires confirmation and acknowledges success before updati
   await expect(success).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'No journal entries yet' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'New entry' })).toBeFocused();
+  await page.getByRole('button', { name: 'Calendar view' }).click();
+  await expect(page.getByRole('button', { name: 'October 14, 2026, no entries' })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Recently Deleted' }).click();
+  await expect(page.getByText(/Expires/)).toBeVisible();
+  await page.getByRole('button', { name: `Restore ${savedEntry.title}` }).click();
+  await expect(page).toHaveURL('/entries/entry-1');
+  await expect(page.getByRole('heading', { name: savedEntry.title })).toBeVisible();
+  await page.getByRole('link', { name: /Back to entries/ }).click();
+  await expect(page.getByRole('heading', { name: savedEntry.title })).toBeVisible();
+  await page.getByRole('button', { name: 'Calendar view' }).click();
+  await expect(
+    page.getByRole('button', { name: /October 14, 2026, 1 entry, .* words/ }),
+  ).toBeVisible();
 });
 
 test('deletion errors stay in the dialog and busy requests cannot be repeated', async ({
