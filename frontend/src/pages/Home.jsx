@@ -40,8 +40,18 @@ export default function Home() {
 
   return (
     <Window
-      title="Muse"
       className="journal-window"
+      onHomeClick={(event) => {
+        if (
+          event.button === 0 &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.shiftKey &&
+          !event.altKey
+        ) {
+          setShowCalendar(false);
+        }
+      }}
       actions={
         <button className="titlebar-btn" onClick={logout}>
           Log out

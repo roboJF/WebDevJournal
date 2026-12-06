@@ -89,6 +89,15 @@ body {
   letter-spacing: 0.2px;
 }
 
+.titlebar-home {
+  color: inherit;
+  text-decoration: none;
+}
+
+.titlebar-home:hover {
+  text-decoration: underline;
+}
+
 .titlebar-actions {
   display: flex;
   align-items: center;
