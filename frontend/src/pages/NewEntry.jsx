@@ -11,7 +11,6 @@ export default function NewEntry() {
 
   return (
     <Window
-      title="Muse"
       className="journal-window"
       actions={
         <button className="titlebar-btn" onClick={() => unsaved.requestLeave(logout)}>

@@ -7,6 +7,9 @@ import {
   getEntry,
   updateEntry,
   deleteEntry,
+  listDeletedEntries,
+  restoreEntry,
+  permanentlyDeleteEntry,
 } from '../controllers/entries.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
@@ -51,7 +54,10 @@ const entryRules = [
 ];
 
 router.get('/', listEntries);
+router.get('/recently-deleted', listDeletedEntries);
 router.get('/:entryId', getEntry);
+router.post('/:entryId/restore', restoreEntry);
+router.delete('/:entryId/permanent', permanentlyDeleteEntry);
 router.post('/', upload.array('images', 5), entryRules, validate, createEntry);
 router.put(
   '/:entryId',

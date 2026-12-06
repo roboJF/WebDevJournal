@@ -16,11 +16,14 @@ const entrySchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    expiresAt: Date,
+    purging: Boolean,
   },
   { timestamps: true },
 );
 
 entrySchema.index({ user: 1, date: -1, createdAt: -1 });
+entrySchema.index({ expiresAt: 1 }, { sparse: true });
 entrySchema.set('toJSON', {
   transform(_doc, ret) {
     return {
@@ -31,6 +34,7 @@ entrySchema.set('toJSON', {
       images: ret.images || [],
       createdAt: ret.createdAt,
       updatedAt: ret.updatedAt,
+      ...(ret.expiresAt && { expiresAt: ret.expiresAt }),
     };
   },
 });

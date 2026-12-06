@@ -1,4 +1,5 @@
 import { test as base, expect } from '@playwright/test';
+import { previewEntryContent } from '../../src/utils/entries.js';
 
 export const savedEntry = {
   id: 'entry-1',
@@ -33,6 +34,7 @@ export const test = base.extend({
         signedIn: true,
         user: { id: 'test-user', username: 'journaler' },
         entries: [structuredClone(savedEntry)],
+        deletedEntries: [],
         calls: (method, path) =>
           requests.filter((request) => request.method === method && request.path === path),
         respondNext(method, path, response) {
@@ -100,6 +102,16 @@ export const test = base.extend({
         if (method === 'GET' && path === '/api/entries') {
           return reply(200, { entries: state.entries });
         }
+        if (method === 'GET' && path === '/api/entries/recently-deleted') {
+          const entries = state.deletedEntries.map(({ id, title, date, expiresAt, content }) => ({
+            id,
+            title,
+            date,
+            expiresAt,
+            preview: previewEntryContent(content),
+          }));
+          return reply(200, { entries });
+        }
         if (method === 'POST' && path === '/api/entries') {
           const entry = {
             ...body,
@@ -110,6 +122,25 @@ export const test = base.extend({
           state.entries.unshift(entry);
           return reply(201, { entry });
         }
+        const restore = path.match(/^\/api\/entries\/([^/]+)\/restore$/);
+        if (restore && method === 'POST') {
+          const id = decodeURIComponent(restore[1]);
+          const deleted = state.deletedEntries.find((entry) => entry.id === id);
+          if (!deleted) return reply(404, { message: 'Deleted journal entry not found.' });
+          const { expiresAt, ...entry } = deleted;
+          state.deletedEntries = state.deletedEntries.filter((item) => item.id !== id);
+          state.entries.push(entry);
+          return reply(200, { entry });
+        }
+        const permanent = path.match(/^\/api\/entries\/([^/]+)\/permanent$/);
+        if (permanent && method === 'DELETE') {
+          const id = decodeURIComponent(permanent[1]);
+          if (!state.deletedEntries.some((entry) => entry.id === id)) {
+            return reply(404, { message: 'Deleted journal entry not found.' });
+          }
+          state.deletedEntries = state.deletedEntries.filter((entry) => entry.id !== id);
+          return reply(204);
+        }
         const match = path.match(/^\/api\/entries\/([^/]+)$/);
         if (match && ['GET', 'PUT', 'DELETE'].includes(method)) {
           const entry = state.entries.find((item) => item.id === decodeURIComponent(match[1]));
@@ -117,6 +148,10 @@ export const test = base.extend({
           if (method === 'PUT') Object.assign(entry, body, { updatedAt: '2026-10-14T18:45:00Z' });
           if (method === 'DELETE') {
             state.entries = state.entries.filter((item) => item.id !== entry.id);
+            state.deletedEntries.push({
+              ...entry,
+              expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+            });
             return reply(204);
           }
           return reply(200, { entry });
