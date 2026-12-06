@@ -268,6 +268,12 @@ a {
   margin: 0;
 }
 
+.journal-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 .journal-empty {
   display: flex;
   flex-direction: column;

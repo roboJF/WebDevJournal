@@ -6,6 +6,7 @@ import Window from '../components/Window.jsx';
 import EntryMenu from '../components/EntryMenu.jsx';
 import DeleteEntryDialog from '../components/DeleteEntryDialog.jsx';
 import { formatEntryDate, previewEntryContent } from '../utils/entries.js';
+import { downloadJournalEntry } from '../utils/journalExport.js';
 
 export default function Home() {
   const { user, logout } = useAuth();
@@ -52,9 +53,6 @@ export default function Home() {
             <h2 id="journal-heading">Journal entries</h2>
             <p className="muted">A space for your thoughts and memories.</p>
           </div>
-          <Link className="button-link" to="/entries/new" ref={newEntryRef}>
-            New entry
-          </Link>
         </header>
         {loading ? (
           <p className="loading" role="status">
@@ -81,6 +79,7 @@ export default function Home() {
                   <p className="entry-excerpt">{previewEntryContent(entry.content)}</p>
                 </Link>
                 <EntryMenu
+                  download={downloadJournalEntry}
                   entry={entry}
                   onDelete={(selected, returnFocus) => {
                     setDeleteTarget({ entry: selected, returnFocus });

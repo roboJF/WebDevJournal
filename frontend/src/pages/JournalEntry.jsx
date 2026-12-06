@@ -72,18 +72,15 @@ export default function JournalEntry({ editing = false }) {
       />
     );
   } else if (entry) {
-        {entry.images && entry.images.length > 0 && (
-          <div className="entry-images">
-            {entry.images.map((url, index) => (
-              <img
-                key={url}
-                src={url}
-                alt={`Journal entry attachment ${index + 1}`}
-                loading="lazy"
-              />
-            ))}
-          </div>
-        )}
+    {
+      entry.images && entry.images.length > 0 && (
+        <div className="entry-images">
+          {entry.images.map((url, index) => (
+            <img key={url} src={url} alt={`Journal entry attachment ${index + 1}`} loading="lazy" />
+          ))}
+        </div>
+      );
+    }
     entryContent = (
       <article className="journal-entry entry-detail" aria-labelledby="entry-heading">
         <header>

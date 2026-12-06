@@ -1,4 +1,31 @@
+import { readFile } from 'node:fs/promises';
 import { test, expect, savedEntry, fillEntryForm } from './helpers/fixtures.js';
+
+test('downloads the selected journal entry as a PDF', async ({ page, api }) => {
+  api.entries.push({
+    ...savedEntry,
+    id: 'entry-2',
+    title: 'An earlier memory',
+    date: '2026-10-12',
+    content: 'A note with a photo.',
+    images: ['https://example.com/journal-photo.jpg'],
+  });
+  await page.goto('/');
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('menuitem', { name: 'Download PDF' }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe('muse-2026-10-12-an-earlier-memory.pdf');
+
+  const contents = (await readFile(await download.path())).toString('latin1');
+  expect(contents.startsWith('%PDF-')).toBe(true);
+  expect(contents).toContain('An earlier memory');
+  expect(contents).toContain('A note with a photo.');
+  expect(contents).toContain('https://example.com/journal-photo.jpg');
+  expect(contents).not.toContain(savedEntry.title);
+  expect(contents).not.toContain(savedEntry.content);
+});
 
 test('previews show a short excerpt and open full plain-text entries with local modification time', async ({
   page,
@@ -166,6 +193,8 @@ test('entry menus support keyboard navigation, Escape, and outside clicks', asyn
   await trigger.focus();
   await page.keyboard.press('ArrowDown');
   await expect(page.getByRole('menuitem', { name: 'Edit', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menuitem', { name: 'Download PDF', exact: true })).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(page.getByRole('menuitem', { name: 'Delete', exact: true })).toBeFocused();
   await page.keyboard.press('Home');
