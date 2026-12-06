@@ -1,4 +1,5 @@
 import { test as base, expect } from '@playwright/test';
+import { previewEntryContent } from '../../src/utils/entries.js';
 
 export const savedEntry = {
   id: 'entry-1',
@@ -102,7 +103,14 @@ export const test = base.extend({
           return reply(200, { entries: state.entries });
         }
         if (method === 'GET' && path === '/api/entries/recently-deleted') {
-          return reply(200, { entries: state.deletedEntries });
+          const entries = state.deletedEntries.map(({ id, title, date, expiresAt, content }) => ({
+            id,
+            title,
+            date,
+            expiresAt,
+            preview: previewEntryContent(content),
+          }));
+          return reply(200, { entries });
         }
         if (method === 'POST' && path === '/api/entries') {
           const entry = {
@@ -123,6 +131,15 @@ export const test = base.extend({
           state.deletedEntries = state.deletedEntries.filter((item) => item.id !== id);
           state.entries.push(entry);
           return reply(200, { entry });
+        }
+        const permanent = path.match(/^\/api\/entries\/([^/]+)\/permanent$/);
+        if (permanent && method === 'DELETE') {
+          const id = decodeURIComponent(permanent[1]);
+          if (!state.deletedEntries.some((entry) => entry.id === id)) {
+            return reply(404, { message: 'Deleted journal entry not found.' });
+          }
+          state.deletedEntries = state.deletedEntries.filter((entry) => entry.id !== id);
+          return reply(204);
         }
         const match = path.match(/^\/api\/entries\/([^/]+)$/);
         if (match && ['GET', 'PUT', 'DELETE'].includes(method)) {

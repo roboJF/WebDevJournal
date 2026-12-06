@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { api } from '../api/client.js';
 
-export default function DeleteEntryDialog({ entry, returnFocus, onDeleted, onCancel }) {
+export default function DeleteEntryDialog({ entry, returnFocus, onDeleted, onCancel, permanent }) {
   const dialogRef = useRef(null);
   const cancelRef = useRef(null);
   const acknowledgeRef = useRef(null);
@@ -10,6 +10,8 @@ export default function DeleteEntryDialog({ entry, returnFocus, onDeleted, onCan
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [deleted, setDeleted] = useState(false);
+  const dialogTitle = permanent ? 'Permanently delete journal entry?' : 'Delete journal entry?';
+  const confirmLabel = permanent ? 'Delete permanently' : 'Delete entry';
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -36,7 +38,8 @@ export default function DeleteEntryDialog({ entry, returnFocus, onDeleted, onCan
     setSubmitting(true);
     setError('');
     try {
-      await api.deleteEntry(entry.id);
+      if (permanent) await api.permanentlyDeleteEntry(entry.id);
+      else await api.deleteEntry(entry.id);
       setDeleted(true);
     } catch (err) {
       setError(err.message);
@@ -59,13 +62,14 @@ export default function DeleteEntryDialog({ entry, returnFocus, onDeleted, onCan
       }}
     >
       <header className="titlebar">
-        <h2 id={titleId}>{deleted ? 'Entry deleted' : 'Delete journal entry?'}</h2>
+        <h2 id={titleId}>{deleted ? 'Entry deleted' : dialogTitle}</h2>
       </header>
       <div className="window-body">
         {deleted ? (
           <>
             <p id={descriptionId}>
-              <strong>{entry.title}</strong> was moved to Recently Deleted.
+              <strong>{entry.title}</strong>{' '}
+              {permanent ? 'was permanently deleted.' : 'was moved to Recently Deleted.'}
             </p>
             <button type="button" ref={acknowledgeRef} onClick={finishDeletion}>
               OK
@@ -74,8 +78,16 @@ export default function DeleteEntryDialog({ entry, returnFocus, onDeleted, onCan
         ) : (
           <>
             <p id={descriptionId}>
-              Move <strong>{entry.title}</strong> to Recently Deleted? You can restore it within 30
-              days. After that, Muse permanently deletes it.
+              {permanent ? (
+                <>
+                  Permanently delete <strong>{entry.title}</strong>? This cannot be undone.
+                </>
+              ) : (
+                <>
+                  Move <strong>{entry.title}</strong> to Recently Deleted? You can restore it within
+                  30 days. After that, Muse permanently deletes it.
+                </>
+              )}
             </p>
             {error && (
               <p className="alert" role="alert">
@@ -92,7 +104,7 @@ export default function DeleteEntryDialog({ entry, returnFocus, onDeleted, onCan
                 disabled={submitting}
                 onClick={confirmDelete}
               >
-                {submitting ? 'Deleting…' : 'Delete entry'}
+                {submitting ? 'Deleting…' : confirmLabel}
               </button>
             </div>
           </>

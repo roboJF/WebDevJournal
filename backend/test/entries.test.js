@@ -18,6 +18,7 @@ Object.assign(process.env, {
 const { default: app } = await import('../src/app.js');
 const { signToken } = await import('../src/utils/token.js');
 const { purgeExpiredEntries } = await import('../src/controllers/entries.controller.js');
+const { cloudinary } = await import('../src/middleware/upload.js');
 const server = app.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const base = `http://127.0.0.1:${server.address().port}/api/entries`;
@@ -38,12 +39,14 @@ function matches(entry, query) {
     (!query.expiresAt?.$gt || entry.expiresAt > query.expiresAt.$gt) &&
     (!query.expiresAt?.$lte || (entry.expiresAt && entry.expiresAt <= query.expiresAt.$lte)) &&
     (!(query.expiresAt instanceof Date) || +entry.expiresAt === +query.expiresAt) &&
-    (!query.purging?.$ne || !entry.purging)
+    (!query.purging?.$ne || !entry.purging) &&
+    (query.purging !== true || entry.purging === true)
   );
 }
 
 beforeEach(() => {
   stored = [];
+  mock.method(cloudinary.uploader, 'destroy', async () => ({ result: 'ok' }));
   mock.method(User, 'findById', async (id) => ({ id }));
   mock.method(Entry, 'create', async (data) => {
     const timestamp = new Date();
@@ -120,6 +123,10 @@ test('all entry operations require login', async () => {
   assert.equal((await request({ user: null, path: '/recently-deleted' })).status, 401);
   assert.equal(
     (await request({ method: 'POST', user: null, path: `/${owner}/restore` })).status,
+    401,
+  );
+  assert.equal(
+    (await request({ method: 'DELETE', user: null, path: `/${owner}/permanent` })).status,
     401,
   );
 });
@@ -364,7 +371,8 @@ test('the entry list reflects an edited title, preview content, and journal date
 });
 
 test('moves an entry to Recently Deleted and only lets its owner restore it intact', async () => {
-  const created = await request({ method: 'POST', body: validEntry });
+  const content = `A memory.\n\n${'🌻'.repeat(155)} Hidden beyond the preview.`;
+  const created = await request({ method: 'POST', body: { ...validEntry, content } });
   const entry = (await created.json()).entry;
   const otherCreated = await request({
     method: 'POST',
@@ -399,6 +407,7 @@ test('moves an entry to Recently Deleted and only lets its owner restore it inta
       title: entry.title,
       date: entry.date,
       expiresAt: stored[0].expiresAt.toISOString(),
+      preview: `A memory. ${'🌻'.repeat(150)}…`,
     },
   ]);
   const others = await request({ path: '/recently-deleted', user: otherUser });
@@ -410,6 +419,66 @@ test('moves an entry to Recently Deleted and only lets its owner restore it inta
   assert.deepEqual((await restored.json()).entry, { ...entry, images });
   assert.equal((await request(restore)).status, 404);
   assert.deepEqual((await (await request({ path: '/recently-deleted' })).json()).entries, []);
+});
+
+test('only the owner can permanently delete a recently deleted entry and its attachment', async () => {
+  const active = new Entry({ ...validEntry, user: owner });
+  const expiresAt = new Date(Date.now() + 60_000);
+  const kept = new Entry({ ...validEntry, user: owner, expiresAt });
+  const deleted = new Entry({
+    ...validEntry,
+    user: owner,
+    expiresAt,
+    images: ['https://res.cloudinary.com/demo/image/upload/v123/muse/entries/remove.jpg'],
+  });
+  stored.push(active, kept, deleted);
+
+  const remove = { method: 'DELETE', path: `/${deleted.id}/permanent` };
+  assert.equal((await request({ ...remove, user: otherUser })).status, 404);
+  assert.equal((await request({ ...remove, path: `/${active.id}/permanent` })).status, 404);
+  assert.equal(cloudinary.uploader.destroy.mock.callCount(), 0);
+
+  const response = await request(remove);
+  assert.equal(response.status, 204);
+  assert.equal(await response.text(), '');
+  assert.deepEqual(
+    cloudinary.uploader.destroy.mock.calls.map((call) => call.arguments),
+    [['muse/entries/remove', { resource_type: 'image', invalidate: true }]],
+  );
+  assert.deepEqual(
+    stored.map(({ id }) => id),
+    [active.id, kept.id],
+  );
+  assert.equal((await request({ method: 'POST', path: `/${deleted.id}/restore` })).status, 404);
+  assert.equal((await request(remove)).status, 404);
+});
+
+test('permanent deletion stays irreversible if attachment cleanup needs a retry', async () => {
+  const deleted = new Entry({
+    ...validEntry,
+    user: owner,
+    expiresAt: new Date(Date.now() + 60_000),
+    images: ['https://res.cloudinary.com/demo/image/upload/v123/muse/entries/remove.jpg'],
+  });
+  stored.push(deleted);
+  mock.method(console, 'error', () => {});
+  let restoreStatus;
+  cloudinary.uploader.destroy.mock.mockImplementationOnce(async () => {
+    const restore = await request({ method: 'POST', path: `/${deleted.id}/restore` });
+    restoreStatus = restore.status;
+    return { result: 'error' };
+  });
+
+  const response = await request({ method: 'DELETE', path: `/${deleted.id}/permanent` });
+  assert.equal(response.status, 202);
+  assert.equal(restoreStatus, 404);
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].content, undefined);
+  assert.deepEqual((await (await request({ path: '/recently-deleted' })).json()).entries, []);
+
+  await purgeExpiredEntries();
+  assert.equal(stored.length, 0);
+  assert.equal(cloudinary.uploader.destroy.mock.callCount(), 2);
 });
 
 test('expired entries cannot be restored and the cleanup removes only expired entries', async () => {

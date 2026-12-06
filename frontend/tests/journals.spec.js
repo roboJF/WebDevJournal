@@ -220,6 +220,9 @@ test('deletion hides an entry from the list and calendar until the owner restore
 
   await page.getByRole('link', { name: 'Recently Deleted' }).click();
   await expect(page.getByText(/Expires/)).toBeVisible();
+  await expect(page.locator('.entry-excerpt')).toHaveText(
+    'First line. A second line, with a memory worth keeping.',
+  );
   await page.getByRole('button', { name: `Restore ${savedEntry.title}` }).click();
   await expect(page).toHaveURL('/entries/entry-1');
   await expect(page.getByRole('heading', { name: savedEntry.title })).toBeVisible();
@@ -229,6 +232,40 @@ test('deletion hides an entry from the list and calendar until the owner restore
   await expect(
     page.getByRole('button', { name: /October 14, 2026, 1 entry, .* words/ }),
   ).toBeVisible();
+});
+
+test('permanent deletion requires confirmation and only removes the selected deleted entry', async ({
+  page,
+  api,
+}) => {
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  api.entries = [];
+  api.deletedEntries = [
+    { ...savedEntry, expiresAt },
+    { ...savedEntry, id: 'entry-2', title: 'Keep this entry', expiresAt },
+  ];
+  const endpoint = '/api/entries/entry-1/permanent';
+  await page.goto('/entries/recently-deleted');
+  const trigger = page.getByRole('button', { name: `Delete permanently: ${savedEntry.title}` });
+  const confirmation = page.getByRole('dialog', { name: 'Permanently delete journal entry?' });
+
+  await trigger.click();
+  await expect(confirmation).toContainText(savedEntry.title);
+  await expect(confirmation).toContainText('This cannot be undone.');
+  await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await confirmation.getByRole('button', { name: 'Cancel' }).click();
+  await expect(trigger).toBeFocused();
+  expect(api.calls('DELETE', endpoint)).toHaveLength(0);
+
+  await trigger.click();
+  await confirmation.getByRole('button', { name: 'Delete permanently', exact: true }).click();
+  const success = page.getByRole('dialog', { name: 'Entry deleted' });
+  await expect(success).toContainText(`${savedEntry.title} was permanently deleted.`);
+  await success.getByRole('button', { name: 'OK' }).click();
+  await expect(page).toHaveURL('/entries/recently-deleted');
+  await expect(page.getByRole('button', { name: `Restore ${savedEntry.title}` })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Restore Keep this entry' })).toBeVisible();
+  expect(api.calls('DELETE', endpoint)).toHaveLength(1);
 });
 
 test('deletion errors stay in the dialog and busy requests cannot be repeated', async ({

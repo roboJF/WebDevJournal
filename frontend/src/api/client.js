@@ -100,4 +100,6 @@ updateEntry: (id, entry, files) =>
     files,
   }),
   deleteEntry: (id) => request(`/entries/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  permanentlyDeleteEntry: (id) =>
+    request(`/entries/${encodeURIComponent(id)}/permanent`, { method: 'DELETE' }),
 };

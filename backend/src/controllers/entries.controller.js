@@ -106,8 +106,6 @@ function getCloudinaryPublicId(url) {
 }
 
 async function deleteCloudinaryImages(urls) {
-  if (process.env.NODE_ENV === 'test') return;
-
   await Promise.all(
     urls.map(async (url) => {
       const publicId = getCloudinaryPublicId(url);
@@ -223,16 +221,16 @@ export async function listDeletedEntries(req, res, next) {
       purging: { $ne: true },
     })
       .sort({ expiresAt: -1 })
-      .select('title date expiresAt')
+      .select('title date content expiresAt')
       .lean();
 
     return res.json({
-      entries: entries.map(({ _id, title, date, expiresAt }) => ({
-        id: _id.toString(),
-        title,
-        date,
-        expiresAt,
-      })),
+      entries: entries.map(({ _id, title, date, content, expiresAt }) => {
+        // Match the homepage excerpt while returning only the preview for deleted entries.
+        const characters = Array.from((content ?? '').replace(/\s+/g, ' ').trim());
+        const preview = characters.slice(0, 160).join('') + (characters.length > 160 ? '…' : '');
+        return { id: _id.toString(), title, date, expiresAt, preview };
+      }),
     });
   } catch (err) {
     return next(err);
@@ -265,24 +263,59 @@ export async function restoreEntry(req, res, next) {
   }
 }
 
+export async function permanentlyDeleteEntry(req, res, next) {
+  try {
+    const { entryId } = req.params;
+    if (!mongoose.isObjectIdOrHexString(entryId)) {
+      return res.status(404).json({ message: 'Deleted journal entry not found.' });
+    }
+
+    const now = new Date();
+    const entry = await markEntryForPurge(
+      { _id: entryId, user: req.user.id, expiresAt: { $gt: now }, purging: { $ne: true } },
+      now,
+    );
+    if (!entry) {
+      return res.status(404).json({ message: 'Deleted journal entry not found.' });
+    }
+
+    try {
+      await finishEntryPurge(entry);
+      return res.status(204).end();
+    } catch (err) {
+      // The entry is already irrecoverable. The scheduled purge will retry cleanup.
+      console.error('Failed to finish purging a journal entry:', err.message);
+      return res.status(202).end();
+    }
+  } catch (err) {
+    return next(err);
+  }
+}
+
+function markEntryForPurge(filter, expiresAt) {
+  // Mark and clear the journal text atomically so a restore cannot race attachment cleanup.
+  return Entry.findOneAndUpdate(
+    filter,
+    {
+      $set: { purging: true, expiresAt },
+      $unset: { title: 1, date: 1, content: 1 },
+    },
+    { returnDocument: 'after', timestamps: false },
+  ).select('images expiresAt');
+}
+
+async function finishEntryPurge(entry) {
+  await deleteCloudinaryImages(entry.images ?? []);
+  await Entry.deleteOne({ _id: entry.id, expiresAt: entry.expiresAt, purging: true });
+}
+
 export async function purgeExpiredEntries() {
   const expired = Entry.find({ expiresAt: { $lte: new Date() } }).select('expiresAt');
   for await (const entry of expired.cursor()) {
     try {
       const filter = { _id: entry.id, expiresAt: entry.expiresAt };
-      // Mark first so a restore near the cutoff cannot race attachment cleanup.
-      const claimed = await Entry.findOneAndUpdate(
-        filter,
-        {
-          $set: { purging: true },
-          $unset: { title: 1, date: 1, content: 1 },
-        },
-        { timestamps: false },
-      ).select('images');
-      if (!claimed) continue;
-      // Keep the record for retry if storage cleanup fails. Expired entries cannot be restored.
-      await deleteCloudinaryImages(claimed.images ?? []);
-      await Entry.deleteOne(filter);
+      const claimed = await markEntryForPurge(filter, entry.expiresAt);
+      if (claimed) await finishEntryPurge(claimed);
     } catch (err) {
       console.error('Failed to purge an expired journal entry:', err.message);
     }
