@@ -4,10 +4,15 @@ import { api } from '../api/client.js';
 import DeleteEntryDialog from '../components/DeleteEntryDialog.jsx';
 import Window from '../components/Window.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
-import { formatEntryDate, formatEntryTimestamp } from '../utils/entries.js';
+import {
+  formatEntryDate,
+  formatEntryTimestamp,
+  previewEntryContent,
+} from '../utils/entries.js';
+import { decryptEntryRecord } from '../utils/entryEncryption.js';
 
 export default function RecentlyDeleted() {
-  const { user, logout } = useAuth();
+  const { user, logout, encryptionKey } = useAuth();
   const navigate = useNavigate();
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -24,8 +29,20 @@ export default function RecentlyDeleted() {
     setLoadError('');
     api
       .deletedEntries()
-      .then(({ entries }) => {
-        if (!cancelled) setEntries(entries);
+      .then(async ({ entries }) => {
+        const decoded = await Promise.all(
+          entries.map(async (entry) => {
+            if (!entry.encryptedPayload) return entry;
+            const record = await decryptEntryRecord(entry, encryptionKey);
+            return {
+              ...entry,
+              title: record.title,
+              date: record.date,
+              preview: previewEntryContent(record.content),
+            };
+          }),
+        );
+        if (!cancelled) setEntries(decoded);
       })
       .catch((error) => {
         if (!cancelled) setLoadError(error.message);
@@ -36,7 +53,7 @@ export default function RecentlyDeleted() {
     return () => {
       cancelled = true;
     };
-  }, [user.id, loadAttempt]);
+  }, [user.id, loadAttempt, encryptionKey]);
 
   async function restore(id) {
     if (restoring) return;

@@ -18,10 +18,26 @@ async function readRequestBody(request) {
   const form = await new Response(request.postDataBuffer(), {
     headers: { 'content-type': contentType },
   }).formData();
+  const files = await Promise.all(
+    [...form]
+      .filter(([, value]) => typeof value !== 'string')
+      .map(async ([name, file]) => ({
+        name,
+        fileName: file.name,
+        mimeType: file.type,
+        bytes: Buffer.from(await file.arrayBuffer()).toString('base64'),
+      })),
+  );
   // The retained image list is a text field, separate from any files with the same name.
   const fields = Object.fromEntries([...form].filter(([, value]) => typeof value === 'string'));
   if (fields.images !== undefined) fields.images = JSON.parse(fields.images);
-  return fields;
+  if (fields.encryptedPayload !== undefined) {
+    fields.encryptedPayload = JSON.parse(fields.encryptedPayload);
+  }
+  if (fields.migrateLegacy !== undefined) {
+    fields.migrateLegacy = fields.migrateLegacy === 'true';
+  }
+  return { ...fields, files };
 }
 
 export const test = base.extend({
@@ -35,6 +51,8 @@ export const test = base.extend({
         user: { id: 'test-user', username: 'journaler' },
         entries: [structuredClone(savedEntry)],
         deletedEntries: [],
+        encryptionSetup: null,
+        encryptedImages: new Map(),
         calls: (method, path) =>
           requests.filter((request) => request.method === method && request.path === path),
         respondNext(method, path, response) {
@@ -99,22 +117,56 @@ export const test = base.extend({
           return reply(200, {});
         }
         if (!state.signedIn) return reply(401, { message: 'You need to log in.' });
+        if (method === 'POST' && path === '/api/auth/encryption') {
+          state.encryptionSetup = body;
+          return reply(200, { message: 'Encryption setup saved.' });
+        }
+        if (method === 'GET' && path === '/api/auth/encryption') {
+          if (!state.encryptionSetup) {
+            return reply(404, { message: 'Encryption setup has not been created.' });
+          }
+          return reply(200, { ...state.encryptionSetup, encryptionVersion: 1 });
+        }
         if (method === 'GET' && path === '/api/entries') {
           return reply(200, { entries: state.entries });
         }
         if (method === 'GET' && path === '/api/entries/recently-deleted') {
-          const entries = state.deletedEntries.map(({ id, title, date, expiresAt, content }) => ({
-            id,
-            title,
-            date,
-            expiresAt,
-            preview: previewEntryContent(content),
-          }));
+          const entries = state.deletedEntries.map(
+            ({ id, title, date, expiresAt, content, encryptedPayload }) =>
+              encryptedPayload
+                ? { id, expiresAt, encryptedPayload }
+                : {
+                    id,
+                    title,
+                    date,
+                    expiresAt,
+                    preview: previewEntryContent(content),
+                  },
+          );
           return reply(200, { entries });
         }
+        const imageMatch = path.match(/^\/api\/entries\/([^/]+)\/images\/(\d+)$/);
+        if (imageMatch && method === 'GET') {
+          const entry = state.entries.find((item) => item.id === decodeURIComponent(imageMatch[1]));
+          const imageUrl = entry?.images?.[Number(imageMatch[2])];
+          const bytes = state.encryptedImages.get(imageUrl);
+          if (!bytes) return reply(404, { message: 'Journal image not found.' });
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/octet-stream',
+            body: bytes,
+          });
+        }
         if (method === 'POST' && path === '/api/entries') {
+          const images = body.files.map((file) => {
+            const imageUrl = `https://res.cloudinary.com/test/raw/upload/v1/muse/entries/${state.encryptedImages.size}.bin`;
+            state.encryptedImages.set(imageUrl, Buffer.from(file.bytes, 'base64'));
+            return imageUrl;
+          });
+          const { files, ...fields } = body;
           const entry = {
-            ...body,
+            ...fields,
+            images,
             id: 'created-entry',
             createdAt: '2026-10-14T12:00:00Z',
             updatedAt: '2026-10-14T12:00:00Z',
@@ -145,7 +197,24 @@ export const test = base.extend({
         if (match && ['GET', 'PUT', 'DELETE'].includes(method)) {
           const entry = state.entries.find((item) => item.id === decodeURIComponent(match[1]));
           if (!entry) return reply(404, { message: 'Journal entry not found.' });
-          if (method === 'PUT') Object.assign(entry, body, { updatedAt: '2026-10-14T18:45:00Z' });
+          if (method === 'PUT') {
+            const { migrateLegacy, files, ...update } = body;
+            Object.assign(entry, update);
+            if (files.length) {
+              const addedImages = files.map((file) => {
+                const imageUrl = `https://res.cloudinary.com/test/raw/upload/v1/muse/entries/${state.encryptedImages.size}.bin`;
+                state.encryptedImages.set(imageUrl, Buffer.from(file.bytes, 'base64'));
+                return imageUrl;
+              });
+              entry.images = [...(update.images || entry.images), ...addedImages];
+            }
+            if (!migrateLegacy) entry.updatedAt = '2026-10-14T18:45:00Z';
+            if (body.encryptedPayload) {
+              delete entry.title;
+              delete entry.date;
+              delete entry.content;
+            }
+          }
           if (method === 'DELETE') {
             state.entries = state.entries.filter((item) => item.id !== entry.id);
             state.deletedEntries.push({
@@ -180,6 +249,40 @@ export const test = base.extend({
 });
 
 export { expect };
+
+export async function unlockJournal(page, passphrase = 'test-password') {
+  await page.getByLabel('Password', { exact: true }).fill(passphrase);
+  await page.getByRole('button', { name: 'Unlock journal', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Unlock your journal' })).toHaveCount(0);
+}
+
+export function expectEncryptedPayload(body) {
+  expect(body.encryptedPayload).toMatchObject({
+    version: 1,
+    algorithm: 'AES-GCM',
+  });
+  expect(body.encryptedPayload.iv).toEqual(expect.any(String));
+  expect(body.encryptedPayload.ciphertext).toEqual(expect.any(String));
+  expect(body.title).toBeUndefined();
+  expect(body.date).toBeUndefined();
+  expect(body.content).toBeUndefined();
+}
+
+export async function gotoUnlocked(page, path) {
+  await page.goto(path);
+  await unlockJournal(page);
+  if (path === '/') {
+    await expect(page.locator('.journal-list, .journal-empty')).toBeVisible();
+  } else if (path === '/entries/new') {
+    await expect(page.getByRole('heading', { name: 'New journal entry' })).toBeVisible();
+  } else if (path === '/entries/recently-deleted') {
+    await expect(page.getByRole('heading', { name: 'Recently Deleted' })).toBeVisible();
+  } else if (/\/edit$/.test(path)) {
+    await expect(page.getByRole('heading', { name: 'Edit journal entry' })).toBeVisible();
+  } else if (/^\/entries\/[^/]+$/.test(path)) {
+    await expect(page.locator('.entry-detail, [role="alert"]')).toBeVisible();
+  }
+}
 
 export async function fillEntryForm(
   page,

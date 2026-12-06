@@ -1,5 +1,13 @@
 import { readFile } from 'node:fs/promises';
-import { test, expect, savedEntry, fillEntryForm } from './helpers/fixtures.js';
+import {
+  test,
+  expect,
+  savedEntry,
+  fillEntryForm,
+  gotoUnlocked,
+  unlockJournal,
+  expectEncryptedPayload,
+} from './helpers/fixtures.js';
 
 test('downloads the selected journal entry as a PDF', async ({ page, api }) => {
   const imageUrl = 'https://example.com/journal-photo.jpg';
@@ -19,7 +27,7 @@ test('downloads the selected journal entry as a PDF', async ({ page, api }) => {
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="20"><rect width="32" height="20" fill="red"/></svg>',
     }),
   );
-  await page.goto('/');
+  await gotoUnlocked(page, '/');
   await page.getByRole('button', { name: 'Actions for An earlier memory' }).click();
 
   const [download] = await Promise.all([
@@ -42,21 +50,68 @@ test('previews show a short excerpt and open full plain-text entries with local 
   api,
 }) => {
   api.entries[0].content = `  A memory\n\n${'🌻'.repeat(170)} <b>plain text</b>`;
-  await page.goto('/');
+  const originalContent = api.entries[0].content;
+  await gotoUnlocked(page, '/');
   const preview = page.getByRole('link', { name: /A quiet morning/ });
   await expect(preview.locator('time')).toHaveText('October 14, 2026');
   // Nine characters of "A memory " plus 151 complete emoji, then an ellipsis.
   await expect(preview.locator('.entry-excerpt')).toHaveText(`A memory ${'🌻'.repeat(151)}…`);
   await preview.click();
   await expect(page).toHaveURL('/entries/entry-1');
-  expect(await page.locator('.entry-content').textContent()).toBe(api.entries[0].content);
+  expect(await page.locator('.entry-content').textContent()).toBe(originalContent);
+  expect(api.entries[0].content).toBeUndefined();
+  expect(api.entries[0].encryptedPayload).toBeTruthy();
   await expect(page.locator('.entry-content b')).toHaveCount(0);
   await expect(page.locator('.entry-modified')).toHaveText('Last modified: Oct 13, 2026, 9:30 PM');
 });
 
+test('migrates legacy entries after unlock and sorts by decrypted date', async ({ page, api }) => {
+  api.entries = [
+    {
+      ...savedEntry,
+      id: 'legacy-older',
+      title: 'Older journal date',
+      date: '2026-10-10',
+      createdAt: '2026-10-20T12:00:00Z',
+      images: ['https://images.example.test/unencrypted.jpg'],
+    },
+    {
+      ...savedEntry,
+      id: 'legacy-newer',
+      title: 'Newer journal date',
+      date: '2026-10-20',
+      createdAt: '2026-10-10T12:00:00Z',
+    },
+  ];
+  api.respondNext('PUT', '/api/entries/legacy-older', {
+    status: 500,
+    body: { message: 'Migration failed.' },
+  });
+
+  await gotoUnlocked(page, '/');
+
+  await expect(page.getByRole('alert')).toContainText('still stored as plaintext');
+  const titles = await page.locator('.entry-preview h3').allTextContents();
+  expect(titles).toEqual(['Newer journal date', 'Older journal date']);
+  expect(api.entries.find((entry) => entry.id === 'legacy-older').content).toBe(savedEntry.content);
+  expect(api.entries.find((entry) => entry.id === 'legacy-newer').content).toBeUndefined();
+  const migration = api.calls('PUT', '/api/entries/legacy-newer')[0].body;
+  expectEncryptedPayload(migration);
+  expect(migration.images).toEqual([]);
+
+  await page.reload();
+  await unlockJournal(page);
+  await expect(page.locator('.journal-list')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(api.entries.find((entry) => entry.id === 'legacy-older').content).toBeUndefined();
+  expect(api.calls('PUT', '/api/entries/legacy-older')[1].body.images).toEqual([
+    'https://images.example.test/unencrypted.jpg',
+  ]);
+});
+
 test('an empty journal list offers the creation page', async ({ page, api }) => {
   api.entries = [];
-  await page.goto('/');
+  await gotoUnlocked(page, '/');
   await expect(page.getByRole('heading', { name: 'No journal entries yet' })).toBeVisible();
   await page.getByRole('link', { name: 'New entry' }).click();
   await expect(page).toHaveURL('/entries/new');
@@ -66,6 +121,7 @@ test('an empty journal list offers the creation page', async ({ page, api }) => 
 test('journal loading and server errors offer a working retry', async ({ page, api }) => {
   const release = api.pauseNext('GET', '/api/entries');
   await page.goto('/');
+  await unlockJournal(page);
   await expect(page.getByRole('status')).toHaveText('Loading journal entries…');
   release();
   await expect(page.getByRole('heading', { name: savedEntry.title })).toBeVisible();
@@ -74,6 +130,7 @@ test('journal loading and server errors offer a working retry', async ({ page, a
     body: { message: 'Unable to load entries.' },
   });
   await page.reload();
+  await unlockJournal(page);
   await expect(page.getByRole('alert')).toContainText('Unable to load entries.');
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByRole('heading', { name: savedEntry.title })).toBeVisible();
@@ -84,7 +141,7 @@ test('creation validates required inputs and saves title, date, and multiline co
   page,
   api,
 }) => {
-  await page.goto('/entries/new');
+  await gotoUnlocked(page, '/entries/new');
   await page.getByRole('button', { name: 'Save entry', exact: true }).click();
   await expect(page.getByLabel('Title', { exact: true })).toBeFocused();
   expect(api.calls('POST', '/api/entries')).toHaveLength(0);
@@ -97,12 +154,42 @@ test('creation validates required inputs and saves title, date, and multiline co
   const displayedContent = await page.locator('.entry-content').textContent();
   expect(displayedContent.replaceAll('\r\n', '\n')).toBe(form.content);
   expect(api.calls('POST', '/api/entries')).toHaveLength(1);
-  expect(api.calls('POST', '/api/entries')[0].body).toEqual({
-    ...form,
-    content: form.content.replaceAll('\n', '\r\n'),
-    images: [],
-  });
+  expectEncryptedPayload(api.calls('POST', '/api/entries')[0].body);
+  expect(api.calls('POST', '/api/entries')[0].body.images).toEqual([]);
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('encrypts an uploaded image before sending it and decrypts it for display', async ({
+  page,
+  api,
+}) => {
+  await gotoUnlocked(page, '/entries/new');
+  await fillEntryForm(page);
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/r2cAAAAASUVORK5CYII=',
+    'base64',
+  );
+  await page.getByLabel('Upload Image').setInputFiles({
+    name: 'private.png',
+    mimeType: 'image/png',
+    buffer: png,
+  });
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const unsavedDialog = page.getByRole('dialog', { name: 'Leave without saving?' });
+  await expect(unsavedDialog).toBeVisible();
+  await unsavedDialog.getByRole('button', { name: 'Stay' }).click();
+  await page.getByRole('button', { name: 'Save entry', exact: true }).click();
+
+  await expect(page).toHaveURL('/entries/created-entry');
+  const image = page.locator('.entry-images img');
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((element) => element.naturalWidth)).toBe(1);
+
+  const uploadedFile = api.calls('POST', '/api/entries')[0].body.files[0];
+  expect(uploadedFile.fileName).toBe('encrypted-image-1.bin');
+  expect(uploadedFile.mimeType).toBe('application/octet-stream');
+  expect(Buffer.from(uploadedFile.bytes, 'base64').subarray(0, 8).toString()).toBe('MUSEIMG1');
+  expect(api.calls('GET', '/api/entries/created-entry/images/0')).toHaveLength(1);
 });
 
 test('a failed creation links field errors to inputs and preserves the draft for retry', async ({
@@ -113,7 +200,7 @@ test('a failed creation links field errors to inputs and preserves the draft for
     status: 400,
     body: { errors: { title: 'Choose a different title.' } },
   });
-  await page.goto('/entries/new');
+  await gotoUnlocked(page, '/entries/new');
   const form = await fillEntryForm(page);
   await page.getByRole('button', { name: 'Save entry', exact: true }).click();
   await expect(page.getByLabel('Title', { exact: true })).toHaveAccessibleDescription(
@@ -131,11 +218,11 @@ for (const source of ['menu', 'entry page']) {
     api,
   }) => {
     if (source === 'menu') {
-      await page.goto('/');
+      await gotoUnlocked(page, '/');
       await page.getByRole('button', { name: `Actions for ${savedEntry.title}` }).click();
       await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
     } else {
-      await page.goto('/entries/entry-1');
+      await gotoUnlocked(page, '/entries/entry-1');
       await page.getByRole('link', { name: 'Edit', exact: true }).click();
     }
     await expect(page).toHaveURL('/entries/entry-1/edit');
@@ -149,27 +236,25 @@ for (const source of ['menu', 'entry page']) {
     await expect(page.locator('.entry-modified')).toHaveText(
       'Last modified: Oct 14, 2026, 2:45 PM',
     );
-    expect(api.calls('PUT', '/api/entries/entry-1')).toHaveLength(1);
-    expect(api.calls('PUT', '/api/entries/entry-1')[0].body).toEqual({
-      ...form,
-      content: form.content.replaceAll('\n', '\r\n'),
-      images: [],
-    });
+    expect(api.calls('PUT', '/api/entries/entry-1')).toHaveLength(2);
+    expectEncryptedPayload(api.calls('PUT', '/api/entries/entry-1').at(-1).body);
+    expect(api.calls('PUT', '/api/entries/entry-1').at(-1).body.images).toEqual([]);
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 }
 
 test('editing failures preserve the draft and can be retried', async ({ page, api }) => {
+  await gotoUnlocked(page, '/entries/entry-1/edit');
+  const storedPayloadBeforeSave = structuredClone(api.entries[0].encryptedPayload);
+  const form = await fillEntryForm(page);
   api.respondNext('PUT', '/api/entries/entry-1', {
     status: 500,
     body: { message: 'Could not save changes.' },
   });
-  await page.goto('/entries/entry-1/edit');
-  const form = await fillEntryForm(page);
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText('Could not save changes.');
   await expect(page.getByLabel('Written content')).toHaveValue(form.content);
-  expect(api.entries[0].content).toBe(savedEntry.content);
+  expect(api.entries[0].encryptedPayload).toEqual(storedPayloadBeforeSave);
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(page).toHaveURL('/entries/entry-1');
 });
@@ -177,7 +262,7 @@ test('editing failures preserve the draft and can be retried', async ({ page, ap
 test('missing entries show a useful error without editing or deletion controls', async ({
   page,
 }) => {
-  await page.goto('/entries/missing');
+  await gotoUnlocked(page, '/entries/missing');
   await expect(page.getByRole('alert')).toHaveText('Journal entry not found.');
   await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Edit', exact: true })).toHaveCount(0);
@@ -191,14 +276,14 @@ test('entry load failures can be retried', async ({ page, api }) => {
     status: 500,
     body: { message: 'Could not load this entry.' },
   });
-  await page.goto('/entries/entry-1');
+  await gotoUnlocked(page, '/entries/entry-1');
   await expect(page.getByRole('alert')).toContainText('Could not load this entry.');
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByRole('heading', { name: savedEntry.title })).toBeVisible();
 });
 
 test('entry menus support keyboard navigation, Escape, and outside clicks', async ({ page }) => {
-  await page.goto('/');
+  await gotoUnlocked(page, '/');
   const trigger = page.getByRole('button', { name: `Actions for ${savedEntry.title}` });
   await trigger.focus();
   await page.keyboard.press('ArrowDown');
@@ -224,7 +309,7 @@ test('deletion hides an entry from the list and calendar until the owner restore
   api,
 }) => {
   await page.clock.setFixedTime(new Date('2026-10-14T16:00:00Z'));
-  await page.goto('/');
+  await gotoUnlocked(page, '/');
   const trigger = page.getByRole('button', { name: `Actions for ${savedEntry.title}` });
   async function openDelete() {
     await trigger.click();
@@ -284,7 +369,7 @@ test('permanent deletion requires confirmation and only removes the selected del
     { ...savedEntry, id: 'entry-2', title: 'Keep this entry', expiresAt },
   ];
   const endpoint = '/api/entries/entry-1/permanent';
-  await page.goto('/entries/recently-deleted');
+  await gotoUnlocked(page, '/entries/recently-deleted');
   const trigger = page.getByRole('button', { name: `Delete permanently: ${savedEntry.title}` });
   const confirmation = page.getByRole('dialog', { name: 'Permanently delete journal entry?' });
 
@@ -315,7 +400,7 @@ test('deletion errors stay in the dialog and busy requests cannot be repeated', 
     status: 500,
     body: { message: 'Could not delete entry.' },
   });
-  await page.goto('/entries/entry-1');
+  await gotoUnlocked(page, '/entries/entry-1');
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   const confirmation = page.getByRole('dialog', { name: 'Delete journal entry?' });
   await confirmation.getByRole('button', { name: 'Delete entry', exact: true }).click();

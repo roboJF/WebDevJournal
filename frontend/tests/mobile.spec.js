@@ -1,9 +1,16 @@
-import { test, expect, savedEntry, fillEntryForm, unsavedDialog } from './helpers/fixtures.js';
+import {
+  test,
+  expect,
+  savedEntry,
+  fillEntryForm,
+  gotoUnlocked,
+  unsavedDialog,
+} from './helpers/fixtures.js';
 
 test('mobile creation, unsaved confirmation, and theme control fit the screen', async ({
   page,
 }) => {
-  await page.goto('/');
+  await gotoUnlocked(page, '/');
   await page.getByRole('link', { name: 'New entry' }).click();
   const draft = await fillEntryForm(page);
   await page.getByRole('button', { name: /^Color theme:/ }).click();
@@ -24,7 +31,7 @@ test('mobile entry menus open editing and deletion dialogs with working controls
   page,
   api,
 }) => {
-  await page.goto('/');
+  await gotoUnlocked(page, '/');
   await page.getByRole('button', { name: `Actions for ${savedEntry.title}` }).click();
   await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
   await expect(page.getByLabel('Written content')).toHaveValue(savedEntry.content);

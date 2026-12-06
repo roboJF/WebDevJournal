@@ -40,6 +40,8 @@ async function multipartRequest(path, { method = 'POST', fields = {}, files = []
       if (name === 'images') {
         formData.append(name, JSON.stringify(value));
       }
+    } else if (value !== null && typeof value === 'object') {
+      formData.append(name, JSON.stringify(value));
     } else {
       formData.append(name, value);
     }
@@ -57,23 +59,34 @@ async function multipartRequest(path, { method = 'POST', fields = {}, files = []
       body: formData,
     });
   } catch {
-    throw new ApiError(
-      0,
-      'Could not reach the server. Check your connection and try again.',
-    );
+    throw new ApiError(0, 'Could not reach the server. Check your connection and try again.');
   }
 
   const data = await res.json().catch(() => null);
 
   if (!res.ok) {
-    throw new ApiError(
-      res.status,
-      data?.message || 'Something went wrong.',
-      data?.errors || {},
-    );
+    throw new ApiError(res.status, data?.message || 'Something went wrong.', data?.errors || {});
   }
 
   return data;
+}
+
+async function binaryRequest(path) {
+  let res;
+  try {
+    res = await fetch(`${BASE}/api${path}`, {
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiError(0, 'Could not reach the server. Check your connection and try again.');
+  }
+
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(res.status, data?.message || 'Something went wrong.');
+  }
+
+  return res.arrayBuffer();
 }
 
 export const api = {
@@ -87,19 +100,30 @@ export const api = {
   deletedEntries: () => request('/entries/recently-deleted'),
   restoreEntry: (id) => request(`/entries/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
   entry: (id) => request(`/entries/${encodeURIComponent(id)}`),
+  encryptedImage: (entryId, imageIndex) =>
+    binaryRequest(
+      `/entries/${encodeURIComponent(entryId)}/images/${encodeURIComponent(imageIndex)}`,
+    ),
   createEntry: (entry, files) =>
-  multipartRequest('/entries', {
-    method: 'POST',
-    fields: entry,
-    files,
-  }),
-updateEntry: (id, entry, files) =>
-  multipartRequest(`/entries/${encodeURIComponent(id)}`, {
-    method: 'PUT',
-    fields: entry,
-    files,
-  }),
+    multipartRequest('/entries', {
+      method: 'POST',
+      fields: entry,
+      files,
+    }),
+  updateEntry: (id, entry, files) =>
+    multipartRequest(`/entries/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      fields: entry,
+      files,
+    }),
   deleteEntry: (id) => request(`/entries/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   permanentlyDeleteEntry: (id) =>
     request(`/entries/${encodeURIComponent(id)}/permanent`, { method: 'DELETE' }),
+  saveEncryptionSetup: (encryptionSalt, wrappedEncryptionKey) =>
+    request('/auth/encryption', {
+      method: 'POST',
+      body: { encryptionSalt, wrappedEncryptionKey },
+    }),
+
+  getEncryptionSetup: () => request('/auth/encryption'),
 };

@@ -1,7 +1,14 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { body } from 'express-validator';
-import { register, login, logout, me } from '../controllers/auth.controller.js';
+import {
+  register,
+  login,
+  logout,
+  me,
+  saveEncryptionSetup,
+  getEncryptionSetup,
+} from '../controllers/auth.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 
@@ -44,5 +51,8 @@ router.post('/register', credentialLimiter, registerRules, validate, register);
 router.post('/login', credentialLimiter, loginRules, validate, login);
 router.post('/logout', logout);
 router.get('/me', requireAuth, me);
+
+router.post('/encryption', requireAuth, saveEncryptionSetup);
+router.get('/encryption', requireAuth, getEncryptionSetup);
 
 export default router;

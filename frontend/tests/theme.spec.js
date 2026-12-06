@@ -1,4 +1,4 @@
-import { test, expect, unsavedDialog } from './helpers/fixtures.js';
+import { test, expect, gotoUnlocked, unlockJournal, unsavedDialog } from './helpers/fixtures.js';
 
 const themeButton = (page) => page.getByRole('button', { name: /^Color theme:/ });
 const root = (page) => page.locator('html');
@@ -7,7 +7,7 @@ test('theme defaults to live system preference and cycles System → Light → D
   page,
 }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto('/');
+  await gotoUnlocked(page, '/');
   await expect(themeButton(page)).toHaveText('System');
   await expect(root(page)).toHaveAttribute('data-theme', 'dark');
   await page.emulateMedia({ colorScheme: 'light' });
@@ -22,6 +22,7 @@ test('theme defaults to live system preference and cycles System → Light → D
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(root(page)).toHaveAttribute('data-theme', 'dark');
   await page.reload();
+  await unlockJournal(page);
   await expect(themeButton(page)).toHaveText('Dark');
   await expect(root(page)).toHaveAttribute('data-theme', 'dark');
   await themeButton(page).click();
@@ -34,10 +35,10 @@ test('theme changes synchronize across tabs and preserve unsaved journal text', 
   page,
   context,
 }) => {
-  await page.goto('/entries/new');
+  await gotoUnlocked(page, '/entries/new');
   await page.getByLabel('Written content').fill('Keep this unsaved draft.');
   const otherTab = await context.newPage();
-  await otherTab.goto('/');
+  await gotoUnlocked(otherTab, '/');
   await themeButton(otherTab).click();
   await expect(themeButton(page)).toHaveText('Light');
   await expect(root(page)).toHaveAttribute('data-theme', 'light');

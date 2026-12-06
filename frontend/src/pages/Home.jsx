@@ -8,12 +8,14 @@ import DeleteEntryDialog from '../components/DeleteEntryDialog.jsx';
 import JournalCalendar from '../components/JournalCalendar.jsx';
 import { formatEntryDate, previewEntryContent } from '../utils/entries.js';
 import { downloadJournalEntry } from '../utils/journalExport.js';
+import { decryptEntryRecord, encryptEntry } from '../utils/entryEncryption.js';
 
 export default function Home() {
-  const { user, logout } = useAuth();
+  const { user, logout, encryptionKey } = useAuth();
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [migrationWarning, setMigrationWarning] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [showCalendar, setShowCalendar] = useState(false);
@@ -23,10 +25,39 @@ export default function Home() {
     let cancelled = false;
     setLoading(true);
     setLoadError('');
+    setMigrationWarning(false);
     api
       .entries()
-      .then((data) => {
-        if (!cancelled) setEntries(data.entries);
+      .then(async (data) => {
+        let migrationFailed = false;
+        const decodedEntries = await Promise.all(
+          data.entries.map(async (record) => {
+            const decoded = await decryptEntryRecord(record, encryptionKey);
+            if (!decoded.needsEncryptionMigration) return decoded;
+
+            try {
+              const encryptedPayload = await encryptEntry(decoded, encryptionKey);
+              const { entry: saved } = await api.updateEntry(
+                decoded.id,
+                { encryptedPayload, images: decoded.images || [], migrateLegacy: true },
+                [],
+              );
+              return decryptEntryRecord(saved, encryptionKey);
+            } catch {
+              migrationFailed = true;
+              return decoded;
+            }
+          }),
+        );
+        decodedEntries.sort(
+          (a, b) =>
+            b.date.localeCompare(a.date) ||
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+        );
+        if (!cancelled) {
+          setEntries(decodedEntries);
+          setMigrationWarning(migrationFailed);
+        }
       })
       .catch((err) => {
         if (!cancelled) setLoadError(err.message);
@@ -37,7 +68,7 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [user.id, loadAttempt]);
+  }, [user.id, loadAttempt, encryptionKey]);
 
   return (
     <Window
@@ -111,28 +142,36 @@ export default function Home() {
         ) : showCalendar ? (
           <JournalCalendar entries={entries} />
         ) : entries.length ? (
-          <div className="journal-list">
-            {entries.map((entry) => (
-              <article className="journal-entry entry-card" key={entry.id}>
-                <Link className="entry-preview" to={`/entries/${entry.id}`}>
-                  <header>
-                    <h3>{entry.title}</h3>
-                    <time className="muted" dateTime={entry.date}>
-                      {formatEntryDate(entry.date)}
-                    </time>
-                  </header>
-                  <p className="entry-excerpt">{previewEntryContent(entry.content)}</p>
-                </Link>
-                <EntryMenu
-                  download={downloadJournalEntry}
-                  entry={entry}
-                  onDelete={(selected, returnFocus) => {
-                    setDeleteTarget({ entry: selected, returnFocus });
-                  }}
-                />
-              </article>
-            ))}
-          </div>
+          <>
+            {migrationWarning && (
+              <p className="alert" role="alert">
+                Some older entries could not be encrypted yet. They remain readable, but are still
+                stored as plaintext. Reload to retry.
+              </p>
+            )}
+            <div className="journal-list">
+              {entries.map((entry) => (
+                <article className="journal-entry entry-card" key={entry.id}>
+                  <Link className="entry-preview" to={`/entries/${entry.id}`}>
+                    <header>
+                      <h3>{entry.title}</h3>
+                      <time className="muted" dateTime={entry.date}>
+                        {formatEntryDate(entry.date)}
+                      </time>
+                    </header>
+                    <p className="entry-excerpt">{previewEntryContent(entry.content)}</p>
+                  </Link>
+                  <EntryMenu
+                    download={downloadJournalEntry}
+                    entry={entry}
+                    onDelete={(selected, returnFocus) => {
+                      setDeleteTarget({ entry: selected, returnFocus });
+                    }}
+                  />
+                </article>
+              ))}
+            </div>
+          </>
         ) : (
           <div className="journal-empty">
             <h3>No journal entries yet</h3>

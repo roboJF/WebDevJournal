@@ -63,3 +63,66 @@ export function logout(_req, res) {
 export function me(req, res) {
   res.json({ user: req.user });
 }
+
+export async function saveEncryptionSetup(req, res, next) {
+  try {
+    const { encryptionSalt, wrappedEncryptionKey } = req.body;
+
+    if (
+      typeof encryptionSalt !== 'string' ||
+      !encryptionSalt ||
+      typeof wrappedEncryptionKey !== 'string' ||
+      !wrappedEncryptionKey
+    ) {
+      return res.status(400).json({
+        message: 'Invalid encryption setup data.',
+      });
+    }
+
+const user = await User.findOneAndUpdate(
+  {
+    _id: req.user.id,
+    encryptionSalt: null,
+    wrappedEncryptionKey: null,
+  },
+  {
+    encryptionSalt,
+    wrappedEncryptionKey,
+    encryptionVersion: 1,
+  },
+  { new: true, runValidators: true },
+);
+
+if (!user) {
+  return res.status(409).json({
+    message: 'Encryption setup already exists.',
+  });
+}
+
+return res.json({ message: 'Encryption setup saved.' });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function getEncryptionSetup(req, res, next) {
+  try {
+    const user = await User.findById(req.user.id).select(
+      '+encryptionSalt +wrappedEncryptionKey',
+    );
+
+    if (!user || !user.encryptionSalt || !user.wrappedEncryptionKey) {
+      return res.status(404).json({
+        message: 'Encryption setup has not been created.',
+      });
+    }
+
+    return res.json({
+      encryptionSalt: user.encryptionSalt,
+      wrappedEncryptionKey: user.wrappedEncryptionKey,
+      encryptionVersion: user.encryptionVersion,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}

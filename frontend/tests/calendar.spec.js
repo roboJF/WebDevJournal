@@ -1,4 +1,4 @@
-import { expect, savedEntry, test } from './helpers/fixtures.js';
+import { expect, gotoUnlocked, savedEntry, test } from './helpers/fixtures.js';
 
 test('calendar groups entries by journal date and opens the existing entry page', async ({
   page,
@@ -10,7 +10,7 @@ test('calendar groups entries by journal date and opens the existing entry page'
     { ...savedEntry, id: 'entry-2', title: 'Evening', content: 'Hi 🌙' },
     { ...savedEntry, id: 'entry-3', title: 'Tomorrow', date: '2026-10-15', content: 'Later' },
   ];
-  await page.goto('/');
+  await gotoUnlocked(page, '/');
   await expect(page.getByRole('heading', { name: 'Journal entries' })).toBeVisible();
   await page.getByRole('button', { name: 'Calendar view' }).click();
   await expect(page.getByRole('button', { name: 'Month', exact: true })).toHaveAttribute(
@@ -45,7 +45,7 @@ test('calendar groups entries by journal date and opens the existing entry page'
 test('calendar fits a narrow screen and can return to the list', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
   await page.clock.setFixedTime(new Date('2026-10-14T16:00:00Z'));
-  await page.goto('/');
+  await gotoUnlocked(page, '/');
   await page.getByRole('button', { name: 'Calendar view' }).click();
   await expect(page.getByRole('heading', { name: 'October 2026' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);

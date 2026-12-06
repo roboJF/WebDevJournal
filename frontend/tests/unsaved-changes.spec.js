@@ -1,4 +1,12 @@
-import { test, expect, savedEntry, fillEntryForm, unsavedDialog } from './helpers/fixtures.js';
+import {
+  test,
+  expect,
+  savedEntry,
+  fillEntryForm,
+  gotoUnlocked,
+  unlockJournal,
+  unsavedDialog,
+} from './helpers/fixtures.js';
 
 for (const mode of ['new', 'edit']) {
   const path = mode === 'new' ? '/entries/new' : '/entries/entry-1/edit';
@@ -10,11 +18,12 @@ for (const mode of ['new', 'edit']) {
     page,
     api,
   }) => {
-    await page.goto(path);
+    await gotoUnlocked(page, path);
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(page).toHaveURL(destination);
     await expect(unsavedDialog(page)).toHaveCount(0);
-    await page.goto(path);
+    await gotoUnlocked(page, path);
+    const writeCountBeforeCancel = api.calls(method, endpoint).length;
     const title = page.getByLabel('Title', { exact: true });
     await expect(title).toHaveValue(mode === 'new' ? '' : savedEntry.title);
     const originalDate = await page.getByLabel('Date', { exact: true }).inputValue();
@@ -25,14 +34,16 @@ for (const mode of ['new', 'edit']) {
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(page).toHaveURL(destination);
     await expect(unsavedDialog(page)).toHaveCount(0);
-    expect(api.calls(method, endpoint)).toHaveLength(0);
+    expect(api.calls(method, endpoint)).toHaveLength(writeCountBeforeCancel);
   });
 
   test(`${mode}: Cancel and back links offer Stay, Escape, and confirmed discard`, async ({
     page,
     api,
   }) => {
-    await page.goto(path);
+    await gotoUnlocked(page, path);
+    const writeCountBeforeCancel = api.calls(method, endpoint).length;
+    const savedStateBeforeCancel = structuredClone(api.entries[0]);
     const draft = await fillEntryForm(page);
     const dialog = unsavedDialog(page);
     const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
@@ -52,12 +63,18 @@ for (const mode of ['new', 'edit']) {
     await page.getByRole('link', { name: /← Back to entr/ }).click();
     await dialog.getByRole('button', { name: 'Leave without saving', exact: true }).click();
     await expect(page).toHaveURL(destination);
-    expect(api.calls(method, endpoint)).toHaveLength(0);
-    expect(api.entries[0]).toEqual(savedEntry);
+    if (mode === 'new') await expect(page.locator('.journal-list')).toBeVisible();
+    expect(api.calls(method, endpoint)).toHaveLength(writeCountBeforeCancel);
+    if (mode === 'new') {
+      expect(api.entries[0].encryptedPayload).toBeTruthy();
+      expect(api.entries[0].content).toBeUndefined();
+    } else {
+      expect(api.entries[0]).toEqual(savedStateBeforeCancel);
+    }
   });
 
   test(`${mode}: date-only changes are protected`, async ({ page }) => {
-    await page.goto(path);
+    await gotoUnlocked(page, path);
     await page.getByLabel('Date', { exact: true }).fill('2025-01-01');
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(unsavedDialog(page)).toBeVisible();
@@ -70,9 +87,9 @@ for (const mode of ['new', 'edit']) {
     page,
     api,
   }) => {
-    api.respondNext(method, endpoint, { status: 500, body: { message: 'Save failed.' } });
-    await page.goto(path);
+    await gotoUnlocked(page, path);
     const draft = await fillEntryForm(page);
+    api.respondNext(method, endpoint, { status: 500, body: { message: 'Save failed.' } });
     const save = page.getByRole('button', {
       name: mode === 'new' ? 'Save entry' : 'Save changes',
       exact: true,
@@ -94,7 +111,7 @@ for (const mode of ['new', 'edit']) {
 test('browser Back can be cancelled or confirmed without losing the draft prematurely', async ({
   page,
 }) => {
-  await page.goto('/');
+  await gotoUnlocked(page, '/');
   await page.getByRole('link', { name: 'New entry' }).click();
   await page.getByLabel('Title', { exact: true }).fill('Browser Back draft');
   await page.evaluate(() => history.back());
@@ -113,7 +130,7 @@ test('browser Back can be cancelled or confirmed without losing the draft premat
 test('refresh warns only while changes are unsaved and cancelling keeps the draft', async ({
   page,
 }) => {
-  await page.goto('/entries/new');
+  await gotoUnlocked(page, '/entries/new');
   await page.getByLabel('Title', { exact: true }).fill('Refresh draft');
   const prompt = page.waitForEvent('dialog');
   // Trigger a refresh without waiting for a load that cancelling will prevent.
@@ -130,6 +147,7 @@ test('refresh warns only while changes are unsaved and cancelling keeps the draf
     await dialog.dismiss();
   });
   await page.reload();
+  await unlockJournal(page);
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('');
   expect(warned).toBe(false);
   page.removeAllListeners('dialog');
@@ -139,7 +157,8 @@ test('logout waits for confirmation and Stay keeps the session and draft', async
   page,
   api,
 }) => {
-  await page.goto('/entries/entry-1/edit');
+  await gotoUnlocked(page, '/entries/entry-1/edit');
+  const entryWriteCount = api.calls('PUT', '/api/entries/entry-1').length;
   await page.getByLabel('Title', { exact: true }).fill('Logout draft');
   await page.getByRole('button', { name: 'Log out' }).click();
   await expect(unsavedDialog(page)).toBeVisible();
@@ -154,11 +173,11 @@ test('logout waits for confirmation and Stay keeps the session and draft', async
     .click();
   await expect(page).toHaveURL('/login');
   expect(api.calls('POST', '/api/auth/logout')).toHaveLength(1);
-  expect(api.calls('PUT', '/api/entries/entry-1')).toHaveLength(0);
+  expect(api.calls('PUT', '/api/entries/entry-1')).toHaveLength(entryWriteCount);
 });
 
 test('save completion clears an open navigation warning', async ({ page, api }) => {
-  await page.goto('/entries/entry-1/edit');
+  await gotoUnlocked(page, '/entries/entry-1/edit');
   await fillEntryForm(page);
   const release = api.pauseNext('PUT', '/api/entries/entry-1');
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
