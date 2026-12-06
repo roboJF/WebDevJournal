@@ -281,6 +281,7 @@ a {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+}
 .journal-home-header,
 .journal-deleted-header {
   display: grid;
