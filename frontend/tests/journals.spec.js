@@ -2,15 +2,25 @@ import { readFile } from 'node:fs/promises';
 import { test, expect, savedEntry, fillEntryForm } from './helpers/fixtures.js';
 
 test('downloads the selected journal entry as a PDF', async ({ page, api }) => {
+  const imageUrl = 'https://example.com/journal-photo.jpg';
   api.entries.push({
     ...savedEntry,
     id: 'entry-2',
     title: 'An earlier memory',
     date: '2026-10-12',
     content: 'A note with a photo.',
-    images: ['https://example.com/journal-photo.jpg'],
+    images: [imageUrl],
   });
+  await page.route(imageUrl, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'image/svg+xml',
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="20"><rect width="32" height="20" fill="red"/></svg>',
+    }),
+  );
   await page.goto('/');
+  await page.getByRole('button', { name: 'Actions for An earlier memory' }).click();
 
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -22,7 +32,7 @@ test('downloads the selected journal entry as a PDF', async ({ page, api }) => {
   expect(contents.startsWith('%PDF-')).toBe(true);
   expect(contents).toContain('An earlier memory');
   expect(contents).toContain('A note with a photo.');
-  expect(contents).toContain('https://example.com/journal-photo.jpg');
+  expect(contents).toContain('/Subtype /Image');
   expect(contents).not.toContain(savedEntry.title);
   expect(contents).not.toContain(savedEntry.content);
 });

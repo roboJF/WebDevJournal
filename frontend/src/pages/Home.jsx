@@ -53,6 +53,9 @@ export default function Home() {
             <h2 id="journal-heading">Journal entries</h2>
             <p className="muted">A space for your thoughts and memories.</p>
           </div>
+          <Link className="button-link" to="/entries/new" ref={newEntryRef}>
+            New entry
+          </Link>
         </header>
         {loading ? (
           <p className="loading" role="status">

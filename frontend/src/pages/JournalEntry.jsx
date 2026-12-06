@@ -7,6 +7,7 @@ import EntryForm from '../components/EntryForm.jsx';
 import DeleteEntryDialog from '../components/DeleteEntryDialog.jsx';
 import { formatEntryDate, formatEntryTimestamp } from '../utils/entries.js';
 import useUnsavedChanges from '../hooks/useUnsavedChanges.jsx';
+import { downloadJournalEntry } from '../utils/journalExport.js';
 
 export default function JournalEntry({ editing = false }) {
   const { entryId } = useParams();
@@ -135,6 +136,14 @@ export default function JournalEntry({ editing = false }) {
               <Link className="button-link" to={`/entries/${entry.id}/edit`}>
                 Edit
               </Link>
+              <button
+                type="button"
+                className="download-button"
+                title="Download PDF"
+                onClick={() => downloadJournalEntry(entry)}
+              >
+                Download PDF
+              </button>
               <button
                 type="button"
                 className="danger-button"
