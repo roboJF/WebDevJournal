@@ -2,7 +2,15 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 import { isEncryptedImageUrl } from '../utils/imageEncryption.js';
 
-export default function JournalImage({ url, entryId, imageIndex, encryptionKey, alt, loading }) {
+export default function JournalImage({
+  url,
+  entryId,
+  imageIndex,
+  encryptionKey,
+  alt,
+  loading,
+  loadEncryptedImage = api.entryImage,
+}) {
   const encrypted = isEncryptedImageUrl(url);
   const [src, setSrc] = useState(encrypted ? '' : url);
   const [error, setError] = useState(false);
@@ -18,8 +26,7 @@ export default function JournalImage({ url, entryId, imageIndex, encryptionKey, 
     let objectUrl;
     setSrc('');
     setError(false);
-    api
-      .entryImage(entryId, imageIndex, encryptionKey)
+    loadEncryptedImage(entryId, imageIndex, encryptionKey)
       .then((blob) => {
         if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);
@@ -33,7 +40,7 @@ export default function JournalImage({ url, entryId, imageIndex, encryptionKey, 
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [encrypted, url, entryId, imageIndex, encryptionKey]);
+  }, [encrypted, url, entryId, imageIndex, encryptionKey, loadEncryptedImage]);
 
   if (error) {
     return (

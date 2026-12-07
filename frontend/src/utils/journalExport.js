@@ -64,19 +64,26 @@ export async function downloadJournalEntry(entry, encryptionKey) {
     for (const [index, imageUrl] of entry.images.entries()) {
       const blob = await loadEntryImage(entry.id, index, imageUrl, encryptionKey);
       const image = await decodeImage(blob);
-      const maxImageHeight = pageHeight - margin * 2 - 32;
-      const scale = Math.min(textWidth / image.width, maxImageHeight / image.height, 1);
+      pdf.addPage('a4', image.width > image.height ? 'landscape' : 'portrait');
+      const attachmentPageWidth = pdf.internal.pageSize.getWidth();
+      const imageTop = margin + 18;
+      const availableWidth = attachmentPageWidth - 2 * margin;
+      const availableHeight = pdf.internal.pageSize.getHeight() - imageTop - margin;
+      const scale = Math.min(availableWidth / image.width, availableHeight / image.height, 1);
       const imageWidth = image.width * scale;
       const imageHeight = image.height * scale;
-      const headingHeight = 14 * 1.4 + 4;
 
-      if (y + headingHeight + imageHeight > pageHeight - margin) {
-        pdf.addPage();
-        y = margin;
-      }
-
-      pdf.addImage(image.data, 'PNG', margin, y, imageWidth, imageHeight);
-      y += imageHeight + 16;
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(11);
+      pdf.text(`Image ${index + 1} of ${entry.images.length}`, margin, margin);
+      pdf.addImage(
+        image.data,
+        'PNG',
+        (attachmentPageWidth - imageWidth) / 2,
+        imageTop + (availableHeight - imageHeight) / 2,
+        imageWidth,
+        imageHeight,
+      );
     }
   }
 

@@ -6,7 +6,7 @@ import Window from '../components/Window.jsx';
 import EntryForm from '../components/EntryForm.jsx';
 import DeleteEntryDialog from '../components/DeleteEntryDialog.jsx';
 import Field from '../components/Field.jsx';
-import JournalImage from '../components/JournalImage.jsx';
+import JournalImageGallery from '../components/JournalImageGallery.jsx';
 import { formatEntryDate, formatEntryTimestamp } from '../utils/entries.js';
 import { decryptEntryRecord, encryptEntry, unlockPrivateEntry } from '../utils/entryEncryption.js';
 import useUnsavedChanges from '../hooks/useUnsavedChanges.jsx';
@@ -182,20 +182,8 @@ export default function JournalEntry({ editing = false }) {
           )}
         </header>
         <p className="entry-content">{entry.content}</p>
-        {entry.images && entry.images.length > 0 && (
-          <div className="entry-images">
-            {entry.images.map((url, index) => (
-              <JournalImage
-                key={url}
-                url={url}
-                entryId={entry.id}
-                imageIndex={index}
-                encryptionKey={imageKey}
-                alt={`Journal entry attachment ${index + 1}`}
-                loading="lazy"
-              />
-            ))}
-          </div>
+        {entry.images?.length > 0 && (
+          <JournalImageGallery entryId={entry.id} images={entry.images} encryptionKey={imageKey} />
         )}
       </article>
     );

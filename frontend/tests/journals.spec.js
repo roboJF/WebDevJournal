@@ -22,23 +22,27 @@ async function unlockEntry(page, password) {
 }
 
 test('downloads the selected journal entry as a PDF', async ({ page, api }) => {
-  const imageUrl = 'https://example.com/journal-photo.jpg';
+  const attachments = [
+    { url: 'https://example.com/wide-photo.jpg', width: 320, height: 200 },
+    { url: 'https://example.com/tall-photo.jpg', width: 200, height: 320 },
+  ];
   api.entries.push({
     ...savedEntry,
     id: 'entry-2',
     title: 'An earlier memory',
     date: '2026-10-12',
     content: 'A note with a photo.',
-    images: [imageUrl],
+    images: attachments.map(({ url }) => url),
   });
-  await page.route(imageUrl, (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'image/svg+xml',
-      headers: { 'Access-Control-Allow-Origin': '*' },
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="20"><rect width="32" height="20" fill="red"/></svg>',
-    }),
-  );
+  for (const { url, width, height } of attachments) {
+    await page.route(url, (route) =>
+      route.fulfill({
+        contentType: 'image/svg+xml',
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="red"/></svg>`,
+      }),
+    );
+  }
   await gotoUnlocked(page, '/');
   await page.getByRole('button', { name: 'Actions for An earlier memory' }).click();
 
@@ -53,11 +57,17 @@ test('downloads the selected journal entry as a PDF', async ({ page, api }) => {
   expect(contents).toContain('An earlier memory');
   expect(contents).toContain('A note with a photo.');
   expect(contents).toContain('/Subtype /Image');
+  expect(contents).toContain('Image 1 of 2');
+  expect(contents).toContain('Image 2 of 2');
+  const pageSizes = [...contents.matchAll(/\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/g)];
+  expect(pageSizes.map(([, width, height]) => Number(width) > Number(height))).toEqual([
+    false, true, false,
+  ]);
   expect(contents).not.toContain(savedEntry.title);
   expect(contents).not.toContain(savedEntry.content);
 });
 
-test('large journal images fit desktop and mobile screens while preserving their proportions', async ({
+test('the image gallery fits desktop and phone screens and supports zoom and navigation', async ({
   page,
   api,
 }) => {
@@ -78,15 +88,45 @@ test('large journal images fit desktop and mobile screens while preserving their
   await gotoUnlocked(page, `/entries/${savedEntry.id}`);
   for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 700 }]) {
     await page.setViewportSize(viewport);
+    const firstThumbnail = page.getByRole('button', { name: 'View image 1 of 2' });
+    await firstThumbnail.click();
+    const viewer = page.getByRole('dialog');
+    const stage = viewer.getByRole('region', { name: 'Image preview' });
+    await expect(viewer.getByRole('button', { name: 'Close' })).toBeFocused();
+    await expect(viewer.getByRole('button', { name: 'Previous image' })).toBeDisabled();
     for (const [index, { width, height }] of attachments.entries()) {
-      const image = page.getByRole('img', { name: `Journal entry attachment ${index + 1}` });
-      await image.scrollIntoViewIfNeeded();
+      await expect(viewer).toHaveAccessibleName(`Image ${index + 1} of 2`);
+      const image = viewer.getByRole('img', { name: `Journal entry attachment ${index + 1}` });
       await expect.poll(() => image.evaluate((element) => element.naturalWidth)).toBe(width);
       const size = await image.boundingBox();
-      expect(size.width).toBeLessThanOrEqual(Math.min(viewport.width, 960));
-      expect(size.height).toBeLessThanOrEqual(Math.min((viewport.height * 70) / 100, 640));
+      const area = await stage.boundingBox();
+      expect(size.width).toBeLessThanOrEqual(area.width);
+      expect(size.height).toBeLessThanOrEqual(area.height);
       expect(size.width / size.height).toBeCloseTo(width / height, 2);
+
+      if (index === 0) {
+        await viewer.getByRole('button', { name: 'Actual size' }).click();
+        expect((await image.boundingBox()).width).toBe(width);
+        await viewer.getByRole('button', { name: 'Fit to window' }).click();
+        if (viewport.width > 400) {
+          await page.keyboard.press('ArrowRight');
+        } else {
+          await viewer.getByRole('button', { name: 'Next image' }).click();
+        }
+      }
     }
+    await expect(viewer.getByRole('button', { name: 'Next image' })).toBeDisabled();
+    await viewer.getByRole('button', { name: 'Previous image' }).click();
+    await expect(viewer).toHaveAccessibleName('Image 1 of 2');
+    await viewer.getByRole('img', { name: 'Journal entry attachment 1' }).click();
+    await expect(viewer).toBeVisible();
+    if (viewport.width > 400) {
+      await page.keyboard.press('Escape');
+    } else {
+      await page.mouse.click(2, 2);
+    }
+    await expect(viewer).toHaveCount(0);
+    await expect(firstThumbnail).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
   }
 });
@@ -366,6 +406,10 @@ test('encrypts an uploaded image and decrypts it for display and PDF export', as
   expect(Buffer.from(uploadedFile.bytes, 'base64').subarray(0, 8).toString()).toBe('MUSEIMG1');
 
   const imagePath = '/api/entries/created-entry/images/0';
+  await page.getByRole('button', { name: 'View image 1 of 1' }).click();
+  const viewer = page.getByRole('dialog', { name: 'Image 1 of 1' });
+  await expect(viewer.getByRole('img')).toBeVisible();
+  await viewer.getByRole('button', { name: 'Close' }).click();
   expect(api.calls('GET', imagePath)).toHaveLength(1);
   api.respondNext('GET', imagePath, {
     status: 503,
