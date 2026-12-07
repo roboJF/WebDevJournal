@@ -325,6 +325,11 @@ a {
   }
 }
 
+/* AI source: OpenAI Codex, prompted by Mario Scotto.
+ * Generated contribution: Calendar layout, view switch and narrow-screen rules.
+ * Request context: Calendar with a default list view and monthly, weekly and daily views.
+ * Implementation prompt: "Can you create the calendar feature for me please?"
+ */
 .calendar-toolbar,
 .calendar-controls {
   display: flex;

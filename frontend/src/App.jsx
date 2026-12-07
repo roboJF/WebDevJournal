@@ -11,6 +11,10 @@ import ProtectedRoute from './components/ProtectedRoute.jsx';
 import Home from './pages/Home.jsx';
 import JournalEntry from './pages/JournalEntry.jsx';
 import NewEntry from './pages/NewEntry.jsx';
+// AI source: OpenAI Codex, prompted by Mario Scotto.
+// Generated contribution: Recently Deleted import and protected route.
+// Request context: Recently Deleted with automatic permanent deletion after 30 days.
+// Implementation prompt: "Sounds good. Could you go ahead and do that for me, please?"
 import RecentlyDeleted from './pages/RecentlyDeleted.jsx';
 import Login from './pages/Login.jsx';
 import Register from './pages/Register.jsx';

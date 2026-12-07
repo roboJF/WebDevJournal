@@ -18,6 +18,10 @@ export default function Home() {
   const [migrationWarning, setMigrationWarning] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  // AI source: OpenAI Codex, prompted by Mario Scotto.
+  // Generated contribution: Calendar toggle and calendar rendering on the journal home page.
+  // Request context: Calendar with a default list view and monthly, weekly and daily views.
+  // Implementation prompt: "Can you create the calendar feature for me please?"
   const [showCalendar, setShowCalendar] = useState(false);
   const newEntryRef = useRef(null);
 
@@ -120,6 +124,10 @@ export default function Home() {
           </button>
           <h2 id="journal-heading">{showCalendar ? 'Journal calendar' : 'Journal entries'}</h2>
           <div className="journal-actions">
+            {/* AI source: OpenAI Codex, prompted by Mario Scotto.
+                Generated contribution: Link to the Recently Deleted page.
+                Request context: Recently Deleted with automatic permanent deletion after 30 days.
+                Implementation prompt: "Sounds good. Could you go ahead and do that for me, please?" */}
             <Link className="button-link" to="/entries/recently-deleted">
               Recently Deleted
             </Link>

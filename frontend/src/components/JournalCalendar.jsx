@@ -1,3 +1,7 @@
+// AI source: OpenAI Codex, prompted by Mario Scotto.
+// Generated contribution: Month, week and day views and daily writing totals.
+// Request context: Calendar with a default list view and monthly, weekly and daily views.
+// Implementation prompt: "Can you create the calendar feature for me please?"
 import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatEntryDate, previewEntryContent } from '../utils/entries.js';

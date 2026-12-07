@@ -21,6 +21,10 @@ const entrySchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    // AI source: OpenAI Codex, prompted by Mario Scotto.
+    // Generated contribution: Recovery fields, expiration index and serialized expiration time.
+    // Request context: Recently Deleted with automatic permanent deletion after 30 days.
+    // Implementation prompt: "Sounds good. Could you go ahead and do that for me, please?"
     expiresAt: Date,
     purging: Boolean,
   },

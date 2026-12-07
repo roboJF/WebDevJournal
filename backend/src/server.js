@@ -6,6 +6,10 @@ import { purgeExpiredEntries } from './controllers/entries.controller.js';
 async function start() {
   await connectDB();
 
+  // AI source: OpenAI Codex, prompted by Mario Scotto.
+  // Generated contribution: Startup, scheduling and shutdown of expired-entry cleanup.
+  // Request context: Recently Deleted with automatic permanent deletion after 30 days.
+  // Implementation prompt: "Sounds good. Could you go ahead and do that for me, please?"
   let stopping = false;
   let nextPurge;
   async function purge() {

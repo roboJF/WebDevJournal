@@ -66,6 +66,10 @@ const encryptedPayloadRule = body('encryptedPayload')
 const entryRules = [encryptedPayloadRule];
 
 router.get('/', listEntries);
+// AI source: OpenAI Codex, prompted by Mario Scotto.
+// Generated contribution: Routes for listing recoverable entries and restoring one.
+// Request context: Recently Deleted with automatic permanent deletion after 30 days.
+// Implementation prompt: "Sounds good. Could you go ahead and do that for me, please?"
 router.get('/recently-deleted', listDeletedEntries);
 router.post('/:entryId/restore', restoreEntry);
 router.delete('/:entryId/permanent', permanentlyDeleteEntry);

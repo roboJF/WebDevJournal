@@ -4,6 +4,11 @@ import { Entry } from '../models/Entry.js';
 import { Readable } from 'stream';
 import { cloudinary } from '../middleware/upload.js';
 
+// AI source: OpenAI Codex, prompted by Mario Scotto.
+// Generated contribution: 30-day expiry, active-entry filtering, soft deletion, restoration and
+// scheduled cleanup.
+// Request context: Recently Deleted with automatic permanent deletion after 30 days.
+// Implementation prompt: "Sounds good. Could you go ahead and do that for me, please?"
 const retentionMs = 30 * 24 * 60 * 60 * 1000;
 const activeEntry = { expiresAt: null };
 

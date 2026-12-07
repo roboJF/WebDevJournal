@@ -1,5 +1,9 @@
 import { expect, gotoUnlocked, savedEntry, test } from './helpers/fixtures.js';
 
+// AI source: OpenAI Codex, prompted by Mario Scotto.
+// Generated contribution: Calendar behavior and narrow-screen browser tests.
+// Request context: Calendar with a default list view and monthly, weekly and daily views.
+// Implementation prompt: "Can you create the calendar feature for me please?"
 test('calendar groups entries by journal date and opens the existing entry page', async ({
   page,
   api,

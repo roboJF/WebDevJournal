@@ -18,6 +18,11 @@ Object.assign(process.env, {
 
 const { default: app } = await import('../src/app.js');
 const { signToken } = await import('../src/utils/token.js');
+// AI source: OpenAI Codex, prompted by Mario Scotto.
+// Generated contribution: Recovery test fixtures and checks for soft deletion, ownership,
+// restoration and expiry.
+// Request context: Recently Deleted with automatic permanent deletion after 30 days.
+// Implementation prompt: "Sounds good. Could you go ahead and do that for me, please?"
 const { purgeExpiredEntries } = await import('../src/controllers/entries.controller.js');
 const { cloudinary } = await import('../src/middleware/upload.js');
 const server = app.listen(0, '127.0.0.1');
