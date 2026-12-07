@@ -45,6 +45,40 @@ test('downloads the selected journal entry as a PDF', async ({ page, api }) => {
   expect(contents).not.toContain(savedEntry.content);
 });
 
+test('large journal images fit desktop and mobile screens while preserving their proportions', async ({
+  page,
+  api,
+}) => {
+  const attachments = [
+    { url: 'https://example.com/wide.jpg', width: 3200, height: 1600 },
+    { url: 'https://example.com/tall.jpg', width: 1000, height: 3000 },
+  ];
+  api.entries[0].images = attachments.map(({ url }) => url);
+  for (const { url, width, height } of attachments) {
+    await page.route(url, (route) =>
+      route.fulfill({
+        contentType: 'image/svg+xml',
+        body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"/>`,
+      }),
+    );
+  }
+
+  await gotoUnlocked(page, `/entries/${savedEntry.id}`);
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 700 }]) {
+    await page.setViewportSize(viewport);
+    for (const [index, { width, height }] of attachments.entries()) {
+      const image = page.getByRole('img', { name: `Journal entry attachment ${index + 1}` });
+      await image.scrollIntoViewIfNeeded();
+      await expect.poll(() => image.evaluate((element) => element.naturalWidth)).toBe(width);
+      const size = await image.boundingBox();
+      expect(size.width).toBeLessThanOrEqual(Math.min(viewport.width, 960));
+      expect(size.height).toBeLessThanOrEqual(Math.min((viewport.height * 70) / 100, 640));
+      expect(size.width / size.height).toBeCloseTo(width / height, 2);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
+  }
+});
+
 test('previews show a short excerpt and open full plain-text entries with local modification time', async ({
   page,
   api,
