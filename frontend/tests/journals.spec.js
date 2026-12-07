@@ -304,6 +304,11 @@ test('entry menus support keyboard navigation, Escape, and outside clicks', asyn
   await expect(page.getByRole('menu')).toHaveCount(0);
 });
 
+// AI source: OpenAI Codex, prompted by Mario Scotto.
+// Generated contribution: Recovery flow assertions for deletion, list and calendar visibility, and
+// restoration.
+// Request context: Recently Deleted with automatic permanent deletion after 30 days.
+// Implementation prompt: "Sounds good. Could you go ahead and do that for me, please?"
 test('deletion hides an entry from the list and calendar until the owner restores it', async ({
   page,
   api,

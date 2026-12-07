@@ -11,6 +11,10 @@ import {
 } from '../utils/entries.js';
 import { decryptEntryRecord } from '../utils/entryEncryption.js';
 
+// AI source: OpenAI Codex, prompted by Mario Scotto.
+// Generated contribution: Original recovery page, including listing, expiry display and restoration.
+// Request context: Recently Deleted with automatic permanent deletion after 30 days.
+// Implementation prompt: "Sounds good. Could you go ahead and do that for me, please?"
 export default function RecentlyDeleted() {
   const { user, logout, encryptionKey } = useAuth();
   const navigate = useNavigate();

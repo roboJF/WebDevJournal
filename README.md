@@ -136,6 +136,13 @@ Leaving a new or edited entry with unsaved title, date, or content changes opens
 dialog with Stay and Leave without saving. This covers Cancel, back links, browser navigation
 within the app, and logging out. Refreshing, closing the tab, or leaving the site uses the browser's
 standard unsaved-changes warning when supported. Unchanged forms and successful saves do not warn.
+<!--
+AI source: OpenAI Codex, prompted by Mario Scotto.
+Generated contribution: Documentation of the 30-day recovery period and cleanup.
+Request context: Recently Deleted with automatic permanent deletion after 30 days.
+Implementation prompt: "Sounds good. Could you go ahead and do that for me, please?"
+-->
+
 Delete is available in each preview's three-dot menu and beside Edit on the full entry page.
 A confirmation dialog names the entry and offers Cancel or Delete entry. Deleted entries disappear
 from the list and calendar. The owner can restore an entry and its images from Recently Deleted

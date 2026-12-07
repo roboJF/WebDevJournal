@@ -97,6 +97,10 @@ export const api = {
   logout: () => request('/auth/logout', { method: 'POST' }),
   me: () => request('/auth/me'),
   entries: () => request('/entries'),
+  // AI source: OpenAI Codex, prompted by Mario Scotto.
+  // Generated contribution: Recently Deleted list and restore API methods.
+  // Request context: Recently Deleted with automatic permanent deletion after 30 days.
+  // Implementation prompt: "Sounds good. Could you go ahead and do that for me, please?"
   deletedEntries: () => request('/entries/recently-deleted'),
   restoreEntry: (id) => request(`/entries/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
   entry: (id) => request(`/entries/${encodeURIComponent(id)}`),

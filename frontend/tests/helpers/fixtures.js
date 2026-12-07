@@ -50,6 +50,11 @@ export const test = base.extend({
         signedIn: true,
         user: { id: 'test-user', username: 'journaler' },
         entries: [structuredClone(savedEntry)],
+        // AI source: OpenAI Codex, prompted by Mario Scotto.
+        // Generated contribution: Browser test state and mock responses for soft delete, list and
+        // restore.
+        // Request context: Recently Deleted with automatic permanent deletion after 30 days.
+        // Implementation prompt: "Sounds good. Could you go ahead and do that for me, please?"
         deletedEntries: [],
         encryptionSetup: null,
         encryptedImages: new Map(),
