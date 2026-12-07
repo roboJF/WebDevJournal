@@ -238,16 +238,104 @@ test('the form explains the image limit and lets the user save with five images'
   }));
   const upload = page.getByLabel('Upload Image');
   const save = page.getByRole('button', { name: 'Save entry', exact: true });
-  await upload.setInputFiles(files);
+  await upload.setInputFiles(files.slice(0, 4));
+  await upload.setInputFiles(files.slice(4));
   await save.click();
   await expect(page.getByText('Choose up to 5 images per save.')).toBeVisible();
   expect(api.calls('POST', '/api/entries')).toHaveLength(0);
 
-  await upload.setInputFiles(files.slice(0, 5));
+  await page.getByRole('button', { name: 'Remove attachment-6.png' }).click();
   await save.click();
   await expect(page).toHaveURL('/entries/created-entry');
   const [request] = api.calls('POST', '/api/entries');
   expect(request.body.files).toHaveLength(5);
+});
+
+test('new entries preview selected images and upload only the images still selected', async ({
+  page,
+  api,
+}) => {
+  await gotoUnlocked(page, '/entries/new');
+  await fillEntryForm(page);
+  const picker = page.getByLabel('Upload Image');
+  await picker.setInputFiles([
+    { name: 'keep.png', mimeType: 'image/png', buffer: attachmentPng },
+    { name: 'remove.png', mimeType: 'image/png', buffer: attachmentPng },
+  ]);
+
+  const previews = page.getByRole('region', { name: 'Selected images', exact: true });
+  await expect(previews.locator('img')).toHaveCount(2);
+  await expect
+    .poll(() => previews.locator('img').first().evaluate((image) => image.naturalWidth))
+    .toBe(1);
+  await previews.getByRole('button', { name: 'Remove remove.png' }).click();
+  await expect(previews.getByText('remove.png', { exact: true })).toHaveCount(0);
+  await expect(previews.locator('img')).toHaveCount(1);
+  const selectedNames = await picker.evaluate((input) =>
+    Array.from(input.files, ({ name }) => name),
+  );
+  expect(selectedNames).toEqual(['keep.png']);
+
+  await page.getByRole('button', { name: 'Save entry', exact: true }).click();
+  await expect(page).toHaveURL('/entries/created-entry');
+  const [request] = api.calls('POST', '/api/entries');
+  expect(request.body.files).toHaveLength(1);
+});
+
+test('clearing selected images on an entry with no attachments restores the original draft', async ({
+  page,
+  api,
+}) => {
+  await page.setViewportSize({ width: 390, height: 780 });
+  await gotoUnlocked(page, '/entries/entry-1/edit');
+  const picker = page.getByLabel('Upload Image');
+  const file = { name: 'attachment.png', mimeType: 'image/png', buffer: attachmentPng };
+  const previews = page.getByRole('region', { name: 'Selected images', exact: true });
+  await picker.setInputFiles(file);
+  await expect(previews.getByText(file.name, { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await previews.getByRole('button', { name: 'Clear selected images' }).click();
+  await expect(previews).toHaveCount(0);
+  expect(await picker.evaluate((input) => input.files.length)).toBe(0);
+
+  await picker.setInputFiles(file);
+  await expect(previews.getByText(file.name, { exact: true })).toBeVisible();
+  await previews.getByRole('button', { name: 'Clear selected images' }).click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page).toHaveURL('/entries/entry-1');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const edits = api.calls('PUT', '/api/entries/entry-1').filter(({ body }) => !body.migrateLegacy);
+  expect(edits).toHaveLength(0);
+});
+
+test('editing appends images from separate picker selections and keeps existing attachments', async ({
+  page,
+  api,
+}) => {
+  const original = 'https://example.com/original.png';
+  api.entries[0].images = [original];
+  await page.route(original, (route) =>
+    route.fulfill({ contentType: 'image/png', body: attachmentPng }),
+  );
+  await gotoUnlocked(page, '/entries/entry-1/edit');
+  const picker = page.getByLabel('Upload Image');
+  await picker.setInputFiles({ name: 'first.png', mimeType: 'image/png', buffer: attachmentPng });
+  await picker.setInputFiles({ name: 'second.png', mimeType: 'image/png', buffer: attachmentPng });
+
+  const previews = page.getByRole('region', { name: 'Selected images', exact: true });
+  await expect(previews.locator('img')).toHaveCount(2);
+  const selectedNames = await picker.evaluate((input) =>
+    Array.from(input.files, ({ name }) => name),
+  );
+  expect(selectedNames).toEqual(['first.png', 'second.png']);
+
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(page).toHaveURL('/entries/entry-1');
+  await expect(page.locator('.entry-images img')).toHaveCount(3);
+  const edits = api.calls('PUT', '/api/entries/entry-1').filter(({ body }) => !body.migrateLegacy);
+  expect(edits).toHaveLength(1);
+  expect(edits[0].body.images).toEqual([original]);
+  expect(edits[0].body.files).toHaveLength(2);
 });
 
 test('encrypts an uploaded image and decrypts it for display and PDF export', async ({

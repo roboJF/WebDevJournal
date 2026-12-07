@@ -14,6 +14,31 @@ function today() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
+function SelectedImage({ file, onRemove }) {
+  const [previewUrl, setPreviewUrl] = useState('');
+
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  return (
+    <div className="entry-attachment">
+      {previewUrl && <img src={previewUrl} alt="" />}
+      <span className="entry-attachment-name">{file.name}</span>
+      <button
+        type="button"
+        className="danger-button"
+        aria-label={`Remove ${file.name}`}
+        onClick={onRemove}
+      >
+        Remove
+      </button>
+    </div>
+  );
+}
+
 export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChange }) {
   const { encryptionKey } = useAuth();
   const editing = !!initialEntry;
@@ -33,6 +58,8 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const mountedRef = useRef(false);
+  const imageInputRef = useRef(null);
+  const nextImageId = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -51,6 +78,34 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
 
   function update(event) {
     updateForm({ ...form, [event.target.name]: event.target.value });
+  }
+
+  function updateImageSelection(images) {
+    const input = imageInputRef.current;
+    if (images.length) {
+      const selection = new DataTransfer();
+      for (const { file } of images) selection.items.add(file);
+      input.files = selection.files;
+    } else {
+      input.value = '';
+    }
+    if (images.length <= MAX_IMAGES_PER_SAVE && fieldErrors.image) {
+      setFieldErrors((current) => ({ ...current, image: undefined }));
+    }
+    updateForm({ ...form, newImages: images.length ? images : initialForm.newImages });
+  }
+
+  function addSelectedImages(event) {
+    const selected = Array.from(event.currentTarget.files, (file) => ({
+      id: nextImageId.current++,
+      file,
+    }));
+    updateImageSelection([...form.newImages, ...selected]);
+  }
+
+  function removeSelectedImages(images) {
+    updateImageSelection(images);
+    imageInputRef.current.focus();
   }
 
   async function onSubmit(event) {
@@ -74,7 +129,7 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
 
       const imageKey = protection?.key ?? encryptionKey;
       let retainedImages = form.images;
-      let imagesToUpload = form.newImages;
+      let imagesToUpload = form.newImages.map(({ file }) => file);
       if (retainedImages.length && imageKey !== existingImageKey) {
         if (retainedImages.length + imagesToUpload.length > MAX_IMAGES_PER_SAVE) {
           throw new Error(
@@ -181,11 +236,11 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
             />
           )}
           {editing && form.images.length > 0 && (
-            <div className="existing-images">
+            <div className="entry-attachment-grid">
               <label>Existing images</label>
 
               {form.images.map((url) => (
-                <div className="existing-image" key={url}>
+                <div className="entry-attachment" key={url}>
                   <JournalImage
                     url={url}
                     entryId={initialEntry.id}
@@ -216,9 +271,31 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
             type="file"
             accept="image/*"
             multiple
+            ref={imageInputRef}
             error={fieldErrors.image}
-            onChange={(event) => updateForm({ ...form, newImages: Array.from(event.target.files) })}
+            onChange={addSelectedImages}
           />
+          {form.newImages.length > 0 && (
+            <section aria-label="Selected images">
+              <div className="entry-attachment-heading">
+                <h3>Selected images</h3>
+                <button type="button" onClick={() => removeSelectedImages([])}>
+                  Clear selected images
+                </button>
+              </div>
+              <div className="entry-attachment-grid">
+                {form.newImages.map(({ id, file }) => (
+                  <SelectedImage
+                    key={id}
+                    file={file}
+                    onRemove={() =>
+                      removeSelectedImages(form.newImages.filter((image) => image.id !== id))
+                    }
+                  />
+                ))}
+              </div>
+            </section>
+          )}
           <div className="entry-form-actions">
             <button type="submit">
               {submitting ? 'Saving…' : editing ? 'Save changes' : 'Save entry'}
