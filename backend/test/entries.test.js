@@ -243,6 +243,35 @@ test('rejects plaintext and malformed encrypted image uploads before storage', a
   }
 });
 
+test('stores encrypted attachments in Cloudinary as raw .enc files', async () => {
+  const imageBytes = Buffer.concat([Buffer.from('MUSEIMG1'), Buffer.alloc(40, 1)]);
+  const form = new FormData();
+  const { encryptedPayload } = await encryptTestEntry(validEntry);
+  form.append('encryptedPayload', JSON.stringify(encryptedPayload));
+  form.append('images', new Blob([imageBytes], { type: 'application/octet-stream' }), 'image.bin');
+
+  const imageUrl = 'https://res.cloudinary.com/demo/raw/upload/v123/muse/entries/image.enc';
+  const upload = mock.method(cloudinary.uploader, 'upload_stream', (_options, callback) => ({
+    end(bytes) {
+      assert.deepEqual(bytes, imageBytes);
+      callback(null, { secure_url: imageUrl });
+    },
+  }));
+
+  const response = await fetch(base, {
+    method: 'POST',
+    headers: { Cookie: `muse_test_token=${signToken(owner)}` },
+    body: form,
+  });
+
+  assert.equal(response.status, 201);
+  assert.equal(upload.mock.callCount(), 1);
+  const [options] = upload.mock.calls[0].arguments;
+  assert.equal(options.resource_type, 'raw');
+  assert.match(options.public_id, /\.enc$/);
+  assert.deepEqual((await response.json()).entry.images, [imageUrl]);
+});
+
 test('reads a saved entry by ID with its encrypted payload', async () => {
   const created = await request({ method: 'POST', body: validEntry });
   const saved = (await created.json()).entry;

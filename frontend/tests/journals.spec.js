@@ -186,7 +186,7 @@ test('encrypts an uploaded image before sending it and decrypts it for display',
   await expect.poll(() => image.evaluate((element) => element.naturalWidth)).toBe(1);
 
   const uploadedFile = api.calls('POST', '/api/entries')[0].body.files[0];
-  expect(uploadedFile.fileName).toBe('encrypted-image-1.bin');
+  expect(uploadedFile.fileName).toBe('encrypted-image-1.enc');
   expect(uploadedFile.mimeType).toBe('application/octet-stream');
   expect(Buffer.from(uploadedFile.bytes, 'base64').subarray(0, 8).toString()).toBe('MUSEIMG1');
   expect(api.calls('GET', '/api/entries/created-entry/images/0')).toHaveLength(1);

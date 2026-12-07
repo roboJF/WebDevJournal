@@ -67,7 +67,7 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
       const encryptedImages = await Promise.all(
         form.newImages.map(async (file, index) => {
           const bytes = await encryptImage(file, encryptionKey);
-          return new File([bytes], `encrypted-image-${index + 1}.bin`, {
+          return new File([bytes], `encrypted-image-${index + 1}.enc`, {
             type: 'application/octet-stream',
           });
         }),

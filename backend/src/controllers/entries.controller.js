@@ -115,7 +115,7 @@ async function uploadImages(files = []) {
             {
               folder: 'muse/entries',
               resource_type: 'raw',
-              public_id: `${randomUUID()}.bin`,
+              public_id: `${randomUUID()}.enc`,
             },
             (error, result) => {
               if (error) {
