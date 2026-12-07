@@ -7,6 +7,8 @@ import { encryptImage } from '../utils/imageEncryption.js';
 import Field from './Field.jsx';
 import JournalImage from './JournalImage.jsx';
 
+const MAX_IMAGES_PER_SAVE = 5;
+
 function today() {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -54,8 +56,12 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
   async function onSubmit(event) {
     event.preventDefault();
     if (submitting) return;
-    setFieldErrors({});
     setFormError('');
+    if (form.newImages.length > MAX_IMAGES_PER_SAVE) {
+      setFieldErrors({ image: `Choose up to ${MAX_IMAGES_PER_SAVE} images per save.` });
+      return;
+    }
+    setFieldErrors({});
     setSubmitting(true);
     try {
       let protection;
@@ -70,8 +76,10 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
       let retainedImages = form.images;
       let imagesToUpload = form.newImages;
       if (retainedImages.length && imageKey !== existingImageKey) {
-        if (retainedImages.length + imagesToUpload.length > 5) {
-          throw new Error('Changing protection can replace up to 5 images per save.');
+        if (retainedImages.length + imagesToUpload.length > MAX_IMAGES_PER_SAVE) {
+          throw new Error(
+            `Changing protection can replace up to ${MAX_IMAGES_PER_SAVE} images per save.`,
+          );
         }
         const existingImages = await Promise.all(
           retainedImages.map((url) =>
@@ -208,6 +216,7 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
             type="file"
             accept="image/*"
             multiple
+            error={fieldErrors.image}
             onChange={(event) => updateForm({ ...form, newImages: Array.from(event.target.files) })}
           />
           <div className="entry-form-actions">

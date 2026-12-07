@@ -27,13 +27,10 @@ export async function listEntries(req, res, next) {
 export async function createEntry(req, res, next) {
   try {
     const encryptedPayload = parseEncryptedPayload(req.body.encryptedPayload);
-    const images = await uploadImages(req.files);
-
-    const entry = await Entry.create({
-      user: req.user.id,
-      encryptedPayload,
-      images,
-    });
+    const entryId = new mongoose.Types.ObjectId();
+    const entry = await saveWithUploadedImages(req.files, entryId, (images) =>
+      Entry.create({ _id: entryId, user: req.user.id, encryptedPayload, images }),
+    );
 
     return res.status(201).json({ entry });
   } catch (err) {
@@ -107,7 +104,7 @@ function isEncryptedImageUrl(value) {
 }
 
 async function uploadImages(files = []) {
-  return Promise.all(
+  const uploads = await Promise.allSettled(
     files.map(
       (file) =>
         new Promise((resolve, reject) => {
@@ -120,8 +117,10 @@ async function uploadImages(files = []) {
             (error, result) => {
               if (error) {
                 reject(error);
-              } else {
+              } else if (result?.secure_url) {
                 resolve(result.secure_url);
+              } else {
+                reject(new Error('Cloudinary did not return an attachment URL.'));
               }
             },
           );
@@ -130,6 +129,15 @@ async function uploadImages(files = []) {
         }),
     ),
   );
+  const images = uploads
+    .filter((upload) => upload.status === 'fulfilled')
+    .map(({ value }) => value);
+  const failedUpload = uploads.find((upload) => upload.status === 'rejected');
+  if (failedUpload) {
+    await discardUnusedUploads(images);
+    throw failedUpload.reason;
+  }
+  return images;
 }
 
 function getCloudinaryPublicId(url) {
@@ -170,6 +178,34 @@ async function deleteCloudinaryImages(urls) {
       }
     }),
   );
+}
+
+async function discardUnusedUploads(images) {
+  await deleteCloudinaryImages(images).catch((err) => {
+    console.error('Failed to delete unused Cloudinary images:', err.message);
+  });
+}
+
+async function saveWithUploadedImages(files, entryId, save) {
+  const images = await uploadImages(files);
+  let entry;
+  try {
+    entry = await save(images);
+  } catch (err) {
+    if (images.length) {
+      try {
+        // A write can succeed before its response is lost. Keep any images it linked.
+        const saved = await Entry.findOne({ _id: entryId }, 'images', { readPreference: 'primary' });
+        const linkedImages = saved?.images ?? [];
+        await discardUnusedUploads(images.filter((url) => !linkedImages.includes(url)));
+      } catch (lookupError) {
+        console.error('Could not verify the entry save before cleaning up uploads:', lookupError);
+      }
+    }
+    throw err;
+  }
+  if (!entry) await discardUnusedUploads(images);
+  return entry;
 }
 
 function parseRetainedImages(value) {
@@ -213,28 +249,23 @@ export async function updateEntry(req, res, next) {
       parsedRetainedImages === undefined
         ? currentImages
         : parsedRetainedImages.filter((url) => currentImages.includes(url));
-    const newImages = await uploadImages(req.files);
-    const images = [...retainedImages, ...newImages];
+    const encryptedPayload = parseEncryptedPayload(req.body.encryptedPayload);
     const removedImages = currentImages.filter((url) => !retainedImages.includes(url));
 
     const updateFilter = { _id: entryId, user: req.user.id, ...activeEntry };
     if (migrateLegacy) updateFilter['encryptedPayload.ciphertext'] = { $exists: false };
 
-    const entry = await Entry.findOneAndUpdate(
-      updateFilter,
-      {
-        $set: {
-          encryptedPayload: parseEncryptedPayload(req.body.encryptedPayload),
-          images,
+    const entry = await saveWithUploadedImages(req.files, entryId, (newImages) =>
+      Entry.findOneAndUpdate(
+        updateFilter,
+        {
+          $set: { encryptedPayload, images: [...retainedImages, ...newImages] },
+          $unset: { title: '', date: '', content: '' },
         },
-        $unset: { title: '', date: '', content: '' },
-      },
-      { returnDocument: 'after', runValidators: true, timestamps: !migrateLegacy },
+        { returnDocument: 'after', runValidators: true, timestamps: !migrateLegacy },
+      ),
     );
     if (!entry) {
-      await deleteCloudinaryImages(newImages).catch((err) => {
-        console.error('Failed to delete unused Cloudinary images:', err.message);
-      });
       if (migrateLegacy) {
         const currentEntry = await Entry.findOne({
           _id: entryId,

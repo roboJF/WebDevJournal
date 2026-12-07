@@ -1,4 +1,6 @@
+import multer from 'multer';
 import { env } from '../config/env.js';
+import { MAX_IMAGES_PER_SAVE } from './upload.js';
 
 export function notFound(_req, res) {
   res.status(404).json({ message: 'Not found.' });
@@ -6,6 +8,9 @@ export function notFound(_req, res) {
 
 // eslint-disable-next-line no-unused-vars
 export function errorHandler(err, _req, res, _next) {
+  if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_COUNT') {
+    return res.status(400).json({ message: `Choose up to ${MAX_IMAGES_PER_SAVE} images per save.` });
+  }
   if (err.type === 'entity.too.large') {
     return res
       .status(413)

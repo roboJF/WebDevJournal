@@ -59,3 +59,21 @@ test('calendar fits a narrow screen and can return to the list', async ({ page }
   await page.getByRole('button', { name: 'List view' }).click();
   await expect(page.getByRole('heading', { name: 'Journal entries' })).toBeVisible();
 });
+
+test('the Muse title link returns to the entry list from the calendar and an entry', async ({
+  page,
+}) => {
+  await gotoUnlocked(page, '/');
+  const muse = page.getByRole('link', { name: 'Muse', exact: true });
+  await page.getByRole('button', { name: 'Calendar view' }).click();
+  await expect(page.getByRole('heading', { name: 'Journal calendar' })).toBeVisible();
+  await muse.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Journal entries' })).toBeVisible();
+
+  await page.getByRole('link', { name: /A quiet morning/ }).click();
+  await expect(page).toHaveURL('/entries/entry-1');
+  await muse.click();
+  await expect(page).toHaveURL('/');
+  await expect(page.getByRole('heading', { name: 'Journal entries' })).toBeVisible();
+});

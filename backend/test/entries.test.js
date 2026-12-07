@@ -167,6 +167,31 @@ async function request({ method = 'GET', body, rawBody = false, user = owner, pa
   });
 }
 
+async function uploadRequest({ path = '', images = [], fileCount = 1, method = 'POST' } = {}) {
+  const form = new FormData();
+  const { encryptedPayload } = await encryptTestEntry(validEntry);
+  form.append('encryptedPayload', JSON.stringify(encryptedPayload));
+  form.append('images', JSON.stringify(images));
+  const imageBytes = Buffer.concat([Buffer.from('MUSEIMG1'), Buffer.alloc(40, 1)]);
+  const blob = new Blob([imageBytes], { type: 'application/octet-stream' });
+  for (let index = 0; index < fileCount; index++) {
+    form.append('images', blob, `image-${index}.enc`);
+  }
+  return fetch(`${base}${path}`, {
+    method,
+    headers: { Cookie: `muse_test_token=${signToken(owner)}` },
+    body: form,
+  });
+}
+
+function mockUploadedImage(imageUrl) {
+  return mock.method(cloudinary.uploader, 'upload_stream', (_options, callback) => ({
+    end() {
+      callback(null, { secure_url: imageUrl });
+    },
+  }));
+}
+
 test('all entry operations require login', async () => {
   assert.equal((await request({ user: null })).status, 401);
   assert.equal((await request({ user: null, path: `/${owner}` })).status, 401);
@@ -504,6 +529,123 @@ test('updating an entry with a removed image list does not retain removed image 
   ]);
 });
 
+test('replacing an attachment saves the new URL before deleting the old raw asset', async () => {
+  const created = await request({ method: 'POST', body: validEntry });
+  const { entry } = await created.json();
+  const baseUrl = 'https://res.cloudinary.com/demo/raw/upload/v123/muse/entries';
+  const keptImage = `${baseUrl}/keep.enc`;
+  const newImage = `${baseUrl}/new.enc`;
+  stored[0].images = [keptImage, `${baseUrl}/old.enc`];
+  const upload = mockUploadedImage(newImage);
+  let savedImagesAtDeletion;
+  cloudinary.uploader.destroy.mock.mockImplementationOnce(async () => {
+    savedImagesAtDeletion = [...stored[0].images];
+    return { result: 'ok' };
+  });
+
+  const response = await uploadRequest({ method: 'PUT', path: `/${entry.id}`, images: [keptImage] });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).entry.images, [keptImage, newImage]);
+  assert.equal(upload.mock.callCount(), 1);
+  assert.deepEqual(savedImagesAtDeletion, [keptImage, newImage]);
+  assert.deepEqual(
+    cloudinary.uploader.destroy.mock.calls.map((call) => call.arguments),
+    [['muse/entries/old.enc', { resource_type: 'raw', invalidate: true }]],
+  );
+});
+
+test('a failed entry save removes the attachment uploaded for that entry', async () => {
+  const imageUrl = 'https://res.cloudinary.com/demo/raw/upload/v123/muse/entries/unused.enc';
+  const upload = mockUploadedImage(imageUrl);
+  mock.method(console, 'error', () => {});
+  Entry.create.mock.mockImplementationOnce(async () => {
+    throw new Error('Simulated database write failure');
+  });
+
+  const response = await uploadRequest();
+  assert.equal(response.status, 500);
+  assert.equal(stored.length, 0);
+  assert.equal(upload.mock.callCount(), 1);
+  assert.deepEqual(
+    cloudinary.uploader.destroy.mock.calls.map((call) => call.arguments),
+    [['muse/entries/unused.enc', { resource_type: 'raw', invalidate: true }]],
+  );
+});
+
+test('images linked to a saved entry survive a lost database response', async () => {
+  const imageUrl = 'https://res.cloudinary.com/demo/raw/upload/v123/muse/entries/linked.enc';
+  mockUploadedImage(imageUrl);
+  mock.method(console, 'error', () => {});
+  Entry.create.mock.mockImplementationOnce(async (fields) => {
+    stored.push(new Entry(fields));
+    throw new Error('Simulated lost database response');
+  });
+
+  const response = await uploadRequest();
+  assert.equal(response.status, 500);
+  assert.deepEqual(stored[0].images, [imageUrl]);
+  assert.equal(cloudinary.uploader.destroy.mock.callCount(), 0);
+});
+
+test('a failed attachment upload cleans up another attachment that finishes later', async () => {
+  const imageUrl = 'https://res.cloudinary.com/demo/raw/upload/v123/muse/entries/unused.enc';
+  let uploadCount = 0;
+  mock.method(console, 'error', () => {});
+  mock.method(cloudinary.uploader, 'upload_stream', (_options, callback) => {
+    const firstUpload = uploadCount++ === 0;
+    return {
+      end() {
+        if (firstUpload) {
+          setImmediate(() => callback(null, { secure_url: imageUrl }));
+        } else {
+          callback(new Error('Simulated attachment upload failure'));
+        }
+      },
+    };
+  });
+
+  const response = await uploadRequest({ fileCount: 2 });
+  assert.equal(response.status, 500);
+  assert.equal(stored.length, 0);
+  assert.deepEqual(
+    cloudinary.uploader.destroy.mock.calls.map((call) => call.arguments),
+    [['muse/entries/unused.enc', { resource_type: 'raw', invalidate: true }]],
+  );
+});
+
+test('a failed entry edit discards the new attachment and keeps existing attachments', async () => {
+  const created = await request({ method: 'POST', body: validEntry });
+  const { entry } = await created.json();
+  const baseUrl = 'https://res.cloudinary.com/demo/raw/upload/v123/muse/entries';
+  const keptImage = `${baseUrl}/keep.enc`;
+  stored[0].images = [keptImage];
+  mockUploadedImage(`${baseUrl}/unused.enc`);
+  mock.method(console, 'error', () => {});
+  Entry.findOneAndUpdate.mock.mockImplementationOnce(async () => {
+    throw new Error('Simulated database write failure');
+  });
+
+  const response = await uploadRequest({ method: 'PUT', path: `/${entry.id}` });
+  assert.equal(response.status, 500);
+  assert.deepEqual(stored[0].images, [keptImage]);
+  assert.deepEqual(
+    cloudinary.uploader.destroy.mock.calls.map((call) => call.arguments),
+    [['muse/entries/unused.enc', { resource_type: 'raw', invalidate: true }]],
+  );
+});
+
+test('uploading more than five attachments returns a readable validation error', async () => {
+  mock.method(console, 'error', () => {});
+  const upload = mockUploadedImage('https://res.cloudinary.com/demo/raw/upload/v123/unused.enc');
+  const response = await uploadRequest({ fileCount: 6 });
+  const { message } = await response.json();
+
+  assert.equal(stored.length, 0);
+  assert.equal(upload.mock.callCount(), 0);
+  assert.equal(response.status, 400);
+  assert.equal(message, 'Choose up to 5 images per save.');
+});
+
 test('updating another user’s entry or a missing entry returns 404 without changing data', async () => {
   const created = await request({ method: 'POST', body: validEntry });
   const original = (await created.json()).entry;
@@ -683,11 +825,17 @@ test('permanent deletion stays irreversible if attachment cleanup needs a retry'
 });
 
 test('expired entries cannot be restored and the cleanup removes only expired entries', async () => {
-  const expired = new Entry({ ...validEntry, user: owner, expiresAt: new Date(Date.now() - 1) });
+  const expired = new Entry({
+    ...validEntry,
+    user: owner,
+    expiresAt: new Date(Date.now() - 1),
+    images: ['https://res.cloudinary.com/demo/raw/upload/v123/muse/entries/expired.enc'],
+  });
   const recoverable = new Entry({
     ...validEntry,
     user: owner,
     expiresAt: new Date(Date.now() + 60_000),
+    images: ['https://res.cloudinary.com/demo/raw/upload/v123/muse/entries/keep.enc'],
   });
   const active = new Entry({ ...validEntry, user: owner });
   stored.push(expired, recoverable, active);
@@ -697,7 +845,12 @@ test('expired entries cannot be restored and the cleanup removes only expired en
     [recoverable.id],
   );
   assert.equal((await request({ method: 'POST', path: `/${expired.id}/restore` })).status, 404);
+  assert.equal(cloudinary.uploader.destroy.mock.callCount(), 0);
   await purgeExpiredEntries();
+  assert.deepEqual(
+    cloudinary.uploader.destroy.mock.calls.map((call) => call.arguments),
+    [['muse/entries/expired.enc', { resource_type: 'raw', invalidate: true }]],
+  );
   assert.deepEqual(
     stored.map(({ id }) => id),
     [recoverable.id, active.id],

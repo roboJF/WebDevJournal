@@ -155,6 +155,26 @@ test('migrates legacy entries after unlock and sorts by decrypted date', async (
   ]);
 });
 
+test('a failed encryption migration leaves the legacy entry readable and retries on reopening', async ({
+  page,
+  api,
+}) => {
+  const endpoint = `/api/entries/${savedEntry.id}`;
+  api.respondNext('PUT', endpoint, { status: 503, body: { message: 'Try again later.' } });
+  await gotoUnlocked(page, '/');
+  await expect(page.getByRole('alert')).toContainText('could not be encrypted');
+  expect(api.entries[0].content).toBe(savedEntry.content);
+
+  await page.getByRole('link', { name: new RegExp(savedEntry.title) }).click();
+  await expect(page.locator('.entry-content')).toHaveText(savedEntry.content);
+  const migrations = api.calls('PUT', endpoint);
+  expect(migrations).toHaveLength(2);
+  expect(migrations[1].body.migrateLegacy).toBe(true);
+  expectEncryptedPayload(migrations[1].body);
+  expect(api.entries[0].content).toBeUndefined();
+  expect(api.entries[0].updatedAt).toBe(savedEntry.updatedAt);
+});
+
 test('an empty journal list offers the creation page', async ({ page, api }) => {
   api.entries = [];
   await gotoUnlocked(page, '/');
@@ -203,6 +223,31 @@ test('creation validates required inputs and saves title, date, and multiline co
   expectEncryptedPayload(api.calls('POST', '/api/entries')[0].body);
   expect(api.calls('POST', '/api/entries')[0].body.images).toEqual([]);
   await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('the form explains the image limit and lets the user save with five images', async ({
+  page,
+  api,
+}) => {
+  await gotoUnlocked(page, '/entries/new');
+  await fillEntryForm(page);
+  const files = Array.from({ length: 6 }, (_, index) => ({
+    name: `attachment-${index + 1}.png`,
+    mimeType: 'image/png',
+    buffer: attachmentPng,
+  }));
+  const upload = page.getByLabel('Upload Image');
+  const save = page.getByRole('button', { name: 'Save entry', exact: true });
+  await upload.setInputFiles(files);
+  await save.click();
+  await expect(page.getByText('Choose up to 5 images per save.')).toBeVisible();
+  expect(api.calls('POST', '/api/entries')).toHaveLength(0);
+
+  await upload.setInputFiles(files.slice(0, 5));
+  await save.click();
+  await expect(page).toHaveURL('/entries/created-entry');
+  const [request] = api.calls('POST', '/api/entries');
+  expect(request.body.files).toHaveLength(5);
 });
 
 test('encrypts an uploaded image and decrypts it for display and PDF export', async ({
@@ -570,6 +615,48 @@ test('permanent deletion requires confirmation and only removes the selected del
   await expect(page.getByRole('button', { name: `Restore ${savedEntry.title}` })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Restore Keep this entry' })).toBeVisible();
   expect(api.calls('DELETE', endpoint)).toHaveLength(1);
+});
+
+test('a private entry stays locked through deletion and a retried restore', async ({ page, api }) => {
+  await gotoUnlocked(page, '/entries/new');
+  const { title, content } = await fillEntryForm(page);
+  await page.getByRole('checkbox', { name: 'Password protect this entry' }).check();
+  await page.getByLabel('Entry password', { exact: true }).fill('x');
+  await page.getByRole('button', { name: 'Save entry', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Unlock entry' })).toBeVisible();
+  await page.getByRole('link', { name: /Back to entries/ }).click();
+
+  await page.getByRole('button', { name: `Actions for ${title}` }).click();
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: 'Delete journal entry?' })
+    .getByRole('button', { name: 'Delete entry', exact: true })
+    .click();
+  await page
+    .getByRole('dialog', { name: 'Entry deleted' })
+    .getByRole('button', { name: 'OK' })
+    .click();
+  await page.getByRole('link', { name: 'Recently Deleted' }).click();
+
+  const deletedEntry = page.getByRole('article').filter({ hasText: title });
+  await expect(deletedEntry.locator('time').first()).toHaveText('October 15, 2026');
+  await expect(deletedEntry.locator('.entry-excerpt')).toHaveCount(0);
+  const endpoint = '/api/entries/created-entry/restore';
+  api.respondNext('POST', endpoint, {
+    status: 503,
+    body: { message: 'Could not restore entry yet.' },
+  });
+  const restore = deletedEntry.getByRole('button', { name: `Restore ${title}` });
+  await restore.click();
+  await expect(page.getByRole('alert')).toHaveText('Could not restore entry yet.');
+  await expect(restore).toBeEnabled();
+  await restore.click();
+
+  await expect(page).toHaveURL('/entries/created-entry');
+  await expect(page.locator('.entry-content')).toHaveCount(0);
+  await unlockEntry(page, 'x');
+  await expect(page.locator('.entry-content')).toHaveText(content);
+  expect(api.calls('POST', endpoint)).toHaveLength(2);
 });
 
 test('deletion errors stay in the dialog and busy requests cannot be repeated', async ({
