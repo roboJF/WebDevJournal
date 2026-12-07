@@ -21,6 +21,7 @@ export default function JournalEntry({ editing = false }) {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [migrationWarning, setMigrationWarning] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [downloadError, setDownloadError] = useState(null);
   const unsaved = useUnsavedChanges();
 
   useEffect(() => {
@@ -57,6 +58,18 @@ export default function JournalEntry({ editing = false }) {
       cancelled = true;
     };
   }, [entryId, user.id, loadAttempt, editing, encryptionKey]);
+
+  async function downloadPdf() {
+    setDownloadError(null);
+    try {
+      await downloadJournalEntry(entry, encryptionKey);
+    } catch (err) {
+      setDownloadError({
+        entryId: entry.id,
+        message: err?.message || 'Could not download this entry.',
+      });
+    }
+  }
 
   let entryContent;
   if (loading) {
@@ -149,7 +162,7 @@ export default function JournalEntry({ editing = false }) {
                 type="button"
                 className="download-button"
                 title="Download PDF"
-                onClick={() => downloadJournalEntry(entry)}
+                onClick={downloadPdf}
               >
                 Download PDF
               </button>
@@ -165,6 +178,11 @@ export default function JournalEntry({ editing = false }) {
             </div>
           )}
         </header>
+        {!editing && downloadError && downloadError.entryId === entry?.id && (
+          <p className="alert" role="alert">
+            {downloadError.message}
+          </p>
+        )}
         {migrationWarning && (
           <p className="alert" role="alert">
             This older entry could not be encrypted yet. It remains readable, but is still stored as

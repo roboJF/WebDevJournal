@@ -164,7 +164,7 @@ export const test = base.extend({
         }
         if (method === 'POST' && path === '/api/entries') {
           const images = body.files.map((file) => {
-            const imageUrl = `https://res.cloudinary.com/test/raw/upload/v1/muse/entries/${state.encryptedImages.size}.bin`;
+            const imageUrl = `https://res.cloudinary.com/test/raw/upload/v1/muse/entries/${state.encryptedImages.size}.enc`;
             state.encryptedImages.set(imageUrl, Buffer.from(file.bytes, 'base64'));
             return imageUrl;
           });
@@ -207,7 +207,7 @@ export const test = base.extend({
             Object.assign(entry, update);
             if (files.length) {
               const addedImages = files.map((file) => {
-                const imageUrl = `https://res.cloudinary.com/test/raw/upload/v1/muse/entries/${state.encryptedImages.size}.bin`;
+                const imageUrl = `https://res.cloudinary.com/test/raw/upload/v1/muse/entries/${state.encryptedImages.size}.enc`;
                 state.encryptedImages.set(imageUrl, Buffer.from(file.bytes, 'base64'));
                 return imageUrl;
               });

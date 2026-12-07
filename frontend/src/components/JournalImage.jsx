@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
-import { decryptImage, isEncryptedImageUrl } from '../utils/imageEncryption.js';
+import { isEncryptedImageUrl } from '../utils/imageEncryption.js';
 
 export default function JournalImage({ url, entryId, imageIndex, alt, loading }) {
   const { encryptionKey } = useAuth();
@@ -21,8 +21,7 @@ export default function JournalImage({ url, entryId, imageIndex, alt, loading })
     setSrc('');
     setError(false);
     api
-      .encryptedImage(entryId, imageIndex)
-      .then((bytes) => decryptImage(bytes, encryptionKey))
+      .entryImage(entryId, imageIndex, encryptionKey)
       .then((blob) => {
         if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);

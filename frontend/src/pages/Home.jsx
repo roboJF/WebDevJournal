@@ -170,7 +170,7 @@ export default function Home() {
                     <p className="entry-excerpt">{previewEntryContent(entry.content)}</p>
                   </Link>
                   <EntryMenu
-                    download={downloadJournalEntry}
+                    download={(selected) => downloadJournalEntry(selected, encryptionKey)}
                     entry={entry}
                     onDelete={(selected, returnFocus) => {
                       setDeleteTarget({ entry: selected, returnFocus });

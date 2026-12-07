@@ -1,3 +1,5 @@
+import { decryptImage } from '../utils/imageEncryption.js';
+
 // In dev we default to the local API. In a production build an empty
 // VITE_API_URL means "same origin", for setups with a reverse proxy.
 const BASE = (
@@ -104,10 +106,12 @@ export const api = {
   deletedEntries: () => request('/entries/recently-deleted'),
   restoreEntry: (id) => request(`/entries/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
   entry: (id) => request(`/entries/${encodeURIComponent(id)}`),
-  encryptedImage: (entryId, imageIndex) =>
-    binaryRequest(
+  entryImage: async (entryId, imageIndex, encryptionKey) => {
+    const bytes = await binaryRequest(
       `/entries/${encodeURIComponent(entryId)}/images/${encodeURIComponent(imageIndex)}`,
-    ),
+    );
+    return decryptImage(bytes, encryptionKey);
+  },
   createEntry: (entry, files) =>
     multipartRequest('/entries', {
       method: 'POST',

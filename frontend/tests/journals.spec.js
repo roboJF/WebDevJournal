@@ -159,7 +159,7 @@ test('creation validates required inputs and saves title, date, and multiline co
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('encrypts an uploaded image before sending it and decrypts it for display', async ({
+test('encrypts an uploaded image and decrypts it for display and PDF export', async ({
   page,
   api,
 }) => {
@@ -189,7 +189,36 @@ test('encrypts an uploaded image before sending it and decrypts it for display',
   expect(uploadedFile.fileName).toBe('encrypted-image-1.enc');
   expect(uploadedFile.mimeType).toBe('application/octet-stream');
   expect(Buffer.from(uploadedFile.bytes, 'base64').subarray(0, 8).toString()).toBe('MUSEIMG1');
-  expect(api.calls('GET', '/api/entries/created-entry/images/0')).toHaveLength(1);
+
+  const imagePath = '/api/entries/created-entry/images/0';
+  expect(api.calls('GET', imagePath)).toHaveLength(1);
+  api.respondNext('GET', imagePath, {
+    status: 503,
+    body: { message: 'Could not retrieve this attachment.' },
+  });
+
+  const downloadButton = page.getByRole('button', { name: 'Download PDF' });
+  await downloadButton.click();
+  await expect(page.getByRole('alert')).toHaveText('Could not retrieve this attachment.');
+
+  const [detailDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    downloadButton.click(),
+  ]);
+  expect(detailDownload.suggestedFilename()).toBe('muse-2026-10-15-a-new-memory.pdf');
+  expect((await readFile(await detailDownload.path())).toString('latin1')).toContain(
+    '/Subtype /Image',
+  );
+
+  await page.getByRole('link', { name: /Back to entries/ }).click();
+  await page.getByRole('button', { name: 'Actions for A new memory' }).click();
+  const [menuDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('menuitem', { name: 'Download PDF' }).click(),
+  ]);
+  expect(menuDownload.suggestedFilename()).toBe(detailDownload.suggestedFilename());
+  expect((await readFile(await menuDownload.path())).toString('latin1')).toContain('/Subtype /Image');
+  expect(api.calls('GET', imagePath)).toHaveLength(4);
 });
 
 test('a failed creation links field errors to inputs and preserves the draft for retry', async ({

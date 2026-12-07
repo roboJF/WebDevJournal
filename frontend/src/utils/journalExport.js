@@ -1,10 +1,15 @@
-async function loadImage(url) {
+import { api } from '../api/client.js';
+import { isEncryptedImageUrl } from './imageEncryption.js';
+
+async function fetchLegacyImage(url) {
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error(`Could not download an image attachment (${response.status}).`);
   }
+  return response.blob();
+}
 
-  const blob = await response.blob();
+async function decodeImage(blob) {
   if (!blob.type.startsWith('image/')) {
     throw new Error('A journal attachment is not a valid image.');
   }
@@ -32,7 +37,7 @@ async function loadImage(url) {
   }
 }
 
-export async function downloadJournalEntry(entry) {
+export async function downloadJournalEntry(entry, encryptionKey) {
   const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ unit: 'pt', format: 'a4' });
   const margin = 48;
@@ -66,7 +71,10 @@ export async function downloadJournalEntry(entry) {
 
   if (entry.images?.length) {
     for (const [index, imageUrl] of entry.images.entries()) {
-      const image = await loadImage(imageUrl);
+      const blob = isEncryptedImageUrl(imageUrl)
+        ? await api.entryImage(entry.id, index, encryptionKey)
+        : await fetchLegacyImage(imageUrl);
+      const image = await decodeImage(blob);
       const maxImageHeight = pageHeight - margin * 2 - 32;
       const scale = Math.min(textWidth / image.width, maxImageHeight / image.height, 1);
       const imageWidth = image.width * scale;
