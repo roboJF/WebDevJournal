@@ -109,12 +109,12 @@ The app reads everything from env vars, so moving to a host is just setting them
 
 Errors look like `{ message, errors?: { field: message } }`.
 
-Entries require login. The browser encrypts each entry's title, date, and text content together
+Entries require login. For standard entries, the browser encrypts the title, date, and text together
 using AES-GCM before sending it to the API. The API stores only a versioned encrypted payload for
 these fields; it does not receive or validate their plaintext values. The encryption key is unlocked
 with the account password and remains in memory. After a refresh, the user must enter the password
 again to unlock it. Password loss can make encrypted entries unrecoverable.
-New images are encrypted in the browser with the same AES-GCM key before upload and stored as raw
+New images are encrypted in the browser before upload and stored as raw
 ciphertext without image transformations. The browser retrieves those bytes through the authenticated
 API and decrypts them for display. Existing images uploaded before this change remain unencrypted.
 Entry IDs, ownership, image URLs, and creation/update timestamps also remain visible to the server;
@@ -124,6 +124,11 @@ after unlock; plaintext is removed only when the encrypted update succeeds. Auto
 preserves the entry's existing Last modified timestamp; a later user edit updates it normally.
 Titles are limited to 200 characters and text content to 100,000 characters.
 The home page shows clickable previews with each entry's title, date, and a short excerpt.
+Select **Password protect this entry** when creating or editing an entry to make it private. The
+browser protects its text and attachments with a separate key unlocked by a non-empty entry
+password. The title and date remain visible after unlocking the account. Private entries have
+no text preview and are excluded from calendar word and character totals. Opening a private entry
+requires its password before reading, editing, or exporting it.
 Full entries open at `/entries/:entryId`, which also supports direct links and refreshing.
 Full entry pages show Last modified with the saved modification date and time in the viewer's local
 timezone. The API returns `createdAt` and `updatedAt`; normal edits update `updatedAt`.

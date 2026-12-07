@@ -90,25 +90,37 @@ export default function EntryMenu({ entry, download, onDelete }) {
             >
               Edit
             </Link>
-            <button
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              ref={downloadRef}
-              onClick={async () => {
-                setDownloadError('');
-                try {
-                  await download(entry);
-                  setOpen(false);
-                } catch (error) {
-                  setDownloadError(
-                    error instanceof Error ? error.message : 'Could not download this entry.',
-                  );
-                }
-              }}
-            >
-              Download PDF
-            </button>
+            {entry.protection ? (
+              <Link
+                role="menuitem"
+                tabIndex={-1}
+                ref={downloadRef}
+                to={`/entries/${entry.id}`}
+                onClick={() => setOpen(false)}
+              >
+                Unlock to download
+              </Link>
+            ) : (
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                ref={downloadRef}
+                onClick={async () => {
+                  setDownloadError('');
+                  try {
+                    await download(entry);
+                    setOpen(false);
+                  } catch (error) {
+                    setDownloadError(
+                      error instanceof Error ? error.message : 'Could not download this entry.',
+                    );
+                  }
+                }}
+              >
+                Download PDF
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"

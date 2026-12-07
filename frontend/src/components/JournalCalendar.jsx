@@ -49,7 +49,9 @@ function groupEntries(entries) {
   const days = new Map();
   for (const entry of entries) {
     const day = days.get(entry.date) ?? { entries: [], words: 0, characters: 0 };
+    days.set(entry.date, day);
     day.entries.push(entry);
+    if (entry.protection) continue;
     if (wordSegmenter) {
       for (const segment of wordSegmenter.segment(entry.content)) {
         if (segment.isWordLike) day.words++;
@@ -58,7 +60,6 @@ function groupEntries(entries) {
       day.words += (entry.content.match(/[\p{L}\p{N}]+/gu) ?? []).length;
     }
     day.characters += Array.from(entry.content).length;
-    days.set(entry.date, day);
   }
   return days;
 }
@@ -80,7 +81,11 @@ function CalendarEntries({ entries, showPreview = false }) {
             {showPreview ? (
               <>
                 <h3>{entry.title}</h3>
-                <p className="entry-excerpt">{previewEntryContent(entry.content)}</p>
+                {entry.protection ? (
+                  <p className="muted">Private entry</p>
+                ) : (
+                  <p className="entry-excerpt">{previewEntryContent(entry.content)}</p>
+                )}
               </>
             ) : (
               entry.title

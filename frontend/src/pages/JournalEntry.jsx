@@ -5,17 +5,71 @@ import { useAuth } from '../context/AuthContext.jsx';
 import Window from '../components/Window.jsx';
 import EntryForm from '../components/EntryForm.jsx';
 import DeleteEntryDialog from '../components/DeleteEntryDialog.jsx';
+import Field from '../components/Field.jsx';
 import JournalImage from '../components/JournalImage.jsx';
 import { formatEntryDate, formatEntryTimestamp } from '../utils/entries.js';
-import { decryptEntryRecord, encryptEntry } from '../utils/entryEncryption.js';
+import { decryptEntryRecord, encryptEntry, unlockPrivateEntry } from '../utils/entryEncryption.js';
 import useUnsavedChanges from '../hooks/useUnsavedChanges.jsx';
 import { downloadJournalEntry } from '../utils/journalExport.js';
+
+function EntryUnlock({ entry, onUnlock }) {
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  async function unlock(event) {
+    event.preventDefault();
+    if (submitting) return;
+    setError('');
+    setSubmitting(true);
+    try {
+      onUnlock(await unlockPrivateEntry(entry, password));
+    } catch {
+      setError('Could not unlock this entry. Check its password and try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <article className="journal-entry entry-detail" aria-labelledby="entry-heading">
+      <header>
+        <h2 id="entry-heading">{entry.title}</h2>
+        <time className="muted" dateTime={entry.date}>
+          {formatEntryDate(entry.date)}
+        </time>
+      </header>
+      <form className="entry-unlock-form" onSubmit={unlock}>
+        {error && (
+          <p role="alert" className="alert">
+            {error}
+          </p>
+        )}
+        <Field
+          label="Entry password"
+          name="entry-password"
+          type="password"
+          autoComplete="off"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          disabled={submitting}
+          required
+          autoFocus
+        />
+        <button type="submit" disabled={submitting}>
+          {submitting ? 'Unlocking…' : 'Unlock entry'}
+        </button>
+      </form>
+    </article>
+  );
+}
 
 export default function JournalEntry({ editing = false }) {
   const { entryId } = useParams();
   const navigate = useNavigate();
   const { user, logout, encryptionKey } = useAuth();
-  const [entry, setEntry] = useState(null);
+  const [record, setRecord] = useState(null);
+  const [unlockedEntry, setUnlockedEntry] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -23,10 +77,18 @@ export default function JournalEntry({ editing = false }) {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [downloadError, setDownloadError] = useState(null);
   const unsaved = useUnsavedChanges();
+  const currentRecord =
+    unlockedEntry && unlockedEntry.encryptedPayload === record?.encryptedPayload
+      ? unlockedEntry
+      : record;
+  const entry = currentRecord?.id === entryId ? currentRecord : null;
+  const locked = Boolean(entry?.protection && !entry.privateKey);
+  const imageKey = entry?.privateKey ?? encryptionKey;
 
   useEffect(() => {
     let cancelled = false;
-    setEntry(null);
+    setRecord(null);
+    setUnlockedEntry(null);
     setLoading(true);
     setError(null);
     void api
@@ -46,7 +108,7 @@ export default function JournalEntry({ editing = false }) {
             if (!cancelled) setMigrationWarning(true);
           }
         }
-        if (!cancelled) setEntry(decoded);
+        if (!cancelled) setRecord(decoded);
       })
       .catch((err) => {
         if (!cancelled) setError(err);
@@ -62,7 +124,7 @@ export default function JournalEntry({ editing = false }) {
   async function downloadPdf() {
     setDownloadError(null);
     try {
-      await downloadJournalEntry(entry, encryptionKey);
+      await downloadJournalEntry(entry, imageKey);
     } catch (err) {
       setDownloadError({
         entryId: entry.id,
@@ -89,6 +151,8 @@ export default function JournalEntry({ editing = false }) {
         )}
       </div>
     );
+  } else if (locked) {
+    entryContent = <EntryUnlock key={entry.id} entry={entry} onUnlock={setUnlockedEntry} />;
   } else if (editing && entry) {
     entryContent = (
       <EntryForm
@@ -126,6 +190,7 @@ export default function JournalEntry({ editing = false }) {
                 url={url}
                 entryId={entry.id}
                 imageIndex={index}
+                encryptionKey={imageKey}
                 alt={`Journal entry attachment ${index + 1}`}
                 loading="lazy"
               />
@@ -153,7 +218,7 @@ export default function JournalEntry({ editing = false }) {
           <Link to={editing ? `/entries/${entryId}` : '/'}>
             {editing ? '← Back to entry' : '← Back to entries'}
           </Link>
-          {!editing && !loading && !error && entry && (
+          {!editing && !loading && !error && entry && !locked && (
             <div className="journal-actions">
               <Link className="button-link" to={`/entries/${entry.id}/edit`}>
                 Edit

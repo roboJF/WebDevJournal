@@ -514,6 +514,19 @@ a {
   border: 0;
   min-width: 0;
 }
+.entry-password-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.entry-password-option input {
+  width: auto;
+  margin: 0;
+}
+.entry-unlock-form {
+  max-width: 360px;
+}
 .entry-form-actions {
   display: flex;
   flex-wrap: wrap;

@@ -1,10 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
-import { useAuth } from '../context/AuthContext.jsx';
 import { isEncryptedImageUrl } from '../utils/imageEncryption.js';
 
-export default function JournalImage({ url, entryId, imageIndex, alt, loading }) {
-  const { encryptionKey } = useAuth();
+export default function JournalImage({ url, entryId, imageIndex, encryptionKey, alt, loading }) {
   const encrypted = isEncryptedImageUrl(url);
   const [src, setSrc] = useState(encrypted ? '' : url);
   const [error, setError] = useState(false);

@@ -9,6 +9,18 @@ import {
   expectEncryptedPayload,
 } from './helpers/fixtures.js';
 
+const attachmentPng = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/r2cAAAAASUVORK5CYII=',
+  'base64',
+);
+
+async function unlockEntry(page, password) {
+  const unlockButton = page.getByRole('button', { name: 'Unlock entry', exact: true });
+  await expect(unlockButton).toBeVisible();
+  await page.getByLabel('Entry password', { exact: true }).fill(password);
+  await unlockButton.click();
+}
+
 test('downloads the selected journal entry as a PDF', async ({ page, api }) => {
   const imageUrl = 'https://example.com/journal-photo.jpg';
   api.entries.push({
@@ -199,14 +211,10 @@ test('encrypts an uploaded image and decrypts it for display and PDF export', as
 }) => {
   await gotoUnlocked(page, '/entries/new');
   await fillEntryForm(page);
-  const png = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/r2cAAAAASUVORK5CYII=',
-    'base64',
-  );
   await page.getByLabel('Upload Image').setInputFiles({
     name: 'private.png',
     mimeType: 'image/png',
-    buffer: png,
+    buffer: attachmentPng,
   });
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   const unsavedDialog = page.getByRole('dialog', { name: 'Leave without saving?' });
@@ -253,6 +261,110 @@ test('encrypts an uploaded image and decrypts it for display and PDF export', as
   expect(menuDownload.suggestedFilename()).toBe(detailDownload.suggestedFilename());
   expect((await readFile(await menuDownload.path())).toString('latin1')).toContain('/Subtype /Image');
   expect(api.calls('GET', imagePath)).toHaveLength(4);
+});
+
+test('entry passwords are optional and private entries stay locked in the list and calendar', async ({
+  page,
+  api,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-10-15T16:00:00Z'));
+  await gotoUnlocked(page, '/entries/new');
+  const { title, content } = await fillEntryForm(page);
+  const protection = page.getByRole('checkbox', { name: 'Password protect this entry' });
+  const password = page.getByLabel('Entry password', { exact: true });
+  await expect(protection).not.toBeChecked();
+  await expect(password).toHaveCount(0);
+  await protection.check();
+  await page.getByRole('button', { name: 'Save entry', exact: true }).click();
+  expect(api.calls('POST', '/api/entries')).toHaveLength(0);
+  await password.fill('x');
+  await page.getByRole('button', { name: 'Save entry', exact: true }).click();
+
+  await expect(page).toHaveURL('/entries/created-entry');
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await expect(password).toHaveValue('');
+  await expect(page.locator('.entry-content')).toHaveCount(0);
+  const [{ body }] = api.calls('POST', '/api/entries');
+  expectEncryptedPayload(body);
+  expect(body.password).toBeUndefined();
+
+  await page.getByRole('link', { name: /Back to entries/ }).click();
+  const preview = page.getByRole('link', { name: new RegExp(title) });
+  await expect(preview.locator('time')).toHaveText('October 15, 2026');
+  await expect(preview.locator('.entry-excerpt')).toHaveCount(0);
+  await page.getByRole('button', { name: `Actions for ${title}` }).click();
+  await expect(page.getByRole('menuitem', { name: 'Unlock to download' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Calendar view' }).click();
+  await page
+    .getByRole('button', { name: 'October 15, 2026, 1 entry, 0 words · 0 characters' })
+    .click();
+  await expect(page.getByRole('heading', { name: 'October 15, 2026' })).toBeVisible();
+  await expect(preview.locator('.entry-excerpt')).toHaveCount(0);
+  await preview.click();
+  await unlockEntry(page, 'test-password');
+  await expect(page.getByRole('alert')).toContainText('Could not unlock this entry');
+  await expect(page.locator('.entry-content')).toHaveCount(0);
+  await unlockEntry(page, 'x');
+  await expect(page.locator('.entry-content')).toHaveText(content.replace(/\s+/g, ' '));
+
+  await page.reload();
+  await unlockJournal(page);
+  await expect(password).toBeVisible();
+  await expect(page.locator('.entry-content')).toHaveCount(0);
+});
+
+test('changing entry protection re-encrypts existing attachments and keeps them viewable', async ({
+  page,
+  api,
+}) => {
+  await gotoUnlocked(page, '/entries/new');
+  await fillEntryForm(page);
+  await page.getByLabel('Upload Image').setInputFiles({
+    name: 'attachment.png',
+    mimeType: 'image/png',
+    buffer: attachmentPng,
+  });
+  await page.getByRole('button', { name: 'Save entry', exact: true }).click();
+  const image = page.getByRole('img', { name: 'Journal entry attachment 1' });
+  await expect(image).toBeVisible();
+  await page.getByRole('link', { name: 'Edit', exact: true }).click();
+
+  const protection = page.getByRole('checkbox', { name: 'Password protect this entry' });
+  await protection.check();
+  await page.getByLabel('Entry password', { exact: true }).fill('x');
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Unlock entry' })).toBeVisible();
+  await expect(image).toHaveCount(0);
+  const editPath = '/api/entries/created-entry';
+  expect(api.calls('PUT', editPath)[0].body.files).toHaveLength(1);
+  await unlockEntry(page, 'x');
+  await expect.poll(() => image.evaluate((element) => element.naturalWidth)).toBe(1);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download PDF' }).click(),
+  ]);
+  expect((await readFile(await download.path())).toString('latin1')).toContain('/Subtype /Image');
+
+  await page.getByRole('link', { name: 'Edit', exact: true }).click();
+  await unlockEntry(page, 'x');
+  await expect(protection).toBeChecked();
+  await page.getByLabel('Entry password', { exact: true }).fill('y');
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await unlockEntry(page, 'x');
+  await expect(page.getByRole('alert')).toContainText('Could not unlock this entry');
+  await unlockEntry(page, 'y');
+  await expect.poll(() => image.evaluate((element) => element.naturalWidth)).toBe(1);
+  expect(api.calls('PUT', editPath)[1].body.files).toHaveLength(0);
+
+  await page.getByRole('link', { name: 'Edit', exact: true }).click();
+  await unlockEntry(page, 'y');
+  await protection.uncheck();
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(page).toHaveURL('/entries/created-entry');
+  await expect.poll(() => image.evaluate((element) => element.naturalWidth)).toBe(1);
+  expect(api.calls('PUT', editPath)[2].body.files).toHaveLength(1);
 });
 
 test('a failed creation links field errors to inputs and preserves the draft for retry', async ({

@@ -1,13 +1,4 @@
-import { api } from '../api/client.js';
-import { isEncryptedImageUrl } from './imageEncryption.js';
-
-async function fetchLegacyImage(url) {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`Could not download an image attachment (${response.status}).`);
-  }
-  return response.blob();
-}
+import { loadEntryImage } from './entryImages.js';
 
 async function decodeImage(blob) {
   if (!blob.type.startsWith('image/')) {
@@ -71,9 +62,7 @@ export async function downloadJournalEntry(entry, encryptionKey) {
 
   if (entry.images?.length) {
     for (const [index, imageUrl] of entry.images.entries()) {
-      const blob = isEncryptedImageUrl(imageUrl)
-        ? await api.entryImage(entry.id, index, encryptionKey)
-        : await fetchLegacyImage(imageUrl);
+      const blob = await loadEntryImage(entry.id, index, imageUrl, encryptionKey);
       const image = await decodeImage(blob);
       const maxImageHeight = pageHeight - margin * 2 - 32;
       const scale = Math.min(textWidth / image.width, maxImageHeight / image.height, 1);

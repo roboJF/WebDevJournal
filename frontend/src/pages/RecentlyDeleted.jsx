@@ -42,7 +42,7 @@ export default function RecentlyDeleted() {
               ...entry,
               title: record.title,
               date: record.date,
-              preview: previewEntryContent(record.content),
+              preview: record.protection ? '' : previewEntryContent(record.content),
             };
           }),
         );

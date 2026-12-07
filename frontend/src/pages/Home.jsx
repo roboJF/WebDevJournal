@@ -167,7 +167,11 @@ export default function Home() {
                         {formatEntryDate(entry.date)}
                       </time>
                     </header>
-                    <p className="entry-excerpt">{previewEntryContent(entry.content)}</p>
+                    {entry.protection ? (
+                      <p className="muted">Private entry</p>
+                    ) : (
+                      <p className="entry-excerpt">{previewEntryContent(entry.content)}</p>
+                    )}
                   </Link>
                   <EntryMenu
                     download={(selected) => downloadJournalEntry(selected, encryptionKey)}

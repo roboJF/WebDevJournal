@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
-import { encryptEntry } from '../utils/entryEncryption.js';
+import { createEntryProtection, encryptEntry } from '../utils/entryEncryption.js';
+import { loadEntryImage } from '../utils/entryImages.js';
 import { encryptImage } from '../utils/imageEncryption.js';
 import Field from './Field.jsx';
 import JournalImage from './JournalImage.jsx';
@@ -14,23 +15,17 @@ function today() {
 export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChange }) {
   const { encryptionKey } = useAuth();
   const editing = !!initialEntry;
-  const [initialForm] = useState(() =>
-    initialEntry
-      ? {
-          title: initialEntry.title,
-          date: initialEntry.date,
-          content: initialEntry.content,
-          images: initialEntry.images || [],
-          newImages: [],
-        }
-      : {
-          title: '',
-          date: today(),
-          content: '',
-          images: [],
-          newImages: [],
-        },
-  );
+  const existingProtection = initialEntry?.protection;
+  const existingImageKey = initialEntry?.privateKey ?? encryptionKey;
+  const [initialForm] = useState(() => ({
+    title: initialEntry?.title ?? '',
+    date: initialEntry?.date ?? today(),
+    content: initialEntry?.content ?? '',
+    images: initialEntry?.images ?? [],
+    newImages: [],
+    passwordProtected: Boolean(existingProtection),
+    password: '',
+  }));
   const [form, setForm] = useState(initialForm);
   const [fieldErrors, setFieldErrors] = useState({});
   const [formError, setFormError] = useState('');
@@ -63,10 +58,34 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
     setFormError('');
     setSubmitting(true);
     try {
-      const encryptedPayload = await encryptEntry(form, encryptionKey);
+      let protection;
+      if (form.passwordProtected) {
+        protection =
+          existingProtection && !form.password
+            ? { ...existingProtection, key: initialEntry.privateKey }
+            : await createEntryProtection(form.password, initialEntry?.privateKey);
+      }
+
+      const imageKey = protection?.key ?? encryptionKey;
+      let retainedImages = form.images;
+      let imagesToUpload = form.newImages;
+      if (retainedImages.length && imageKey !== existingImageKey) {
+        if (retainedImages.length + imagesToUpload.length > 5) {
+          throw new Error('Changing protection can replace up to 5 images per save.');
+        }
+        const existingImages = await Promise.all(
+          retainedImages.map((url) =>
+            loadEntryImage(initialEntry.id, initialEntry.images.indexOf(url), url, existingImageKey),
+          ),
+        );
+        imagesToUpload = [...existingImages, ...imagesToUpload];
+        retainedImages = [];
+      }
+
+      const encryptedPayload = await encryptEntry(form, encryptionKey, protection);
       const encryptedImages = await Promise.all(
-        form.newImages.map(async (file, index) => {
-          const bytes = await encryptImage(file, encryptionKey);
+        imagesToUpload.map(async (file, index) => {
+          const bytes = await encryptImage(file, imageKey);
           return new File([bytes], `encrypted-image-${index + 1}.enc`, {
             type: 'application/octet-stream',
           });
@@ -75,7 +94,7 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
       const { entry } = editing
         ? await api.updateEntry(
             initialEntry.id,
-            { encryptedPayload, images: form.images },
+            { encryptedPayload, images: retainedImages },
             encryptedImages,
           )
         : await api.createEntry({ encryptedPayload, images: [] }, encryptedImages);
@@ -88,8 +107,6 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
       if (mountedRef.current) setSubmitting(false);
     }
   }
-
-  const submitButtonLabel = submitting ? 'Saving…' : editing ? 'Save changes' : 'Save entry';
 
   return (
     <section className="entry-composer" aria-labelledby="entry-form-heading">
@@ -133,6 +150,28 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
             maxLength={100000}
             required
           />
+          <label className="entry-password-option">
+            <input
+              type="checkbox"
+              checked={form.passwordProtected}
+              onChange={(event) =>
+                updateForm({ ...form, passwordProtected: event.target.checked, password: '' })
+              }
+            />
+            Password protect this entry
+          </label>
+          {form.passwordProtected && (
+            <Field
+              label="Entry password"
+              name="password"
+              type="password"
+              autoComplete="new-password"
+              value={form.password}
+              onChange={update}
+              required={!existingProtection}
+              hint={existingProtection ? 'Leave blank to keep the current password.' : undefined}
+            />
+          )}
           {editing && form.images.length > 0 && (
             <div className="existing-images">
               <label>Existing images</label>
@@ -143,6 +182,7 @@ export default function EntryForm({ initialEntry, onSaved, onCancel, onDirtyChan
                     url={url}
                     entryId={initialEntry.id}
                     imageIndex={(initialEntry.images || []).indexOf(url)}
+                    encryptionKey={existingImageKey}
                     alt="Journal entry attachment"
                   />
 

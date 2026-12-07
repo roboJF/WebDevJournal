@@ -13,7 +13,8 @@ const {
   wrapEncryptionKey,
   unwrapEncryptionKey,
 } = await import('./crypto.js');
-const { encryptEntry, decryptEntry } = await import('./entryEncryption.js');
+const { createEntryProtection, unlockPrivateEntry, encryptEntry, decryptEntry } =
+  await import('./entryEncryption.js');
 const { encryptImage, decryptImage } = await import('./imageEncryption.js');
 
 test('encrypts and decrypts an entry payload without unrelated fields', async () => {
@@ -48,6 +49,22 @@ test('rejects entries without all required string fields', async () => {
     encryptEntry({ title: 'Missing fields' }, key),
     /Entry must include string title, date, and content fields/,
   );
+});
+
+test('private entry metadata and content require different keys', async () => {
+  const accountKey = await generateEncryptionKey();
+  const protection = await createEntryProtection(' ');
+  const entry = { title: 'Private title', date: '2026-11-30', content: 'Private content' };
+  const stored = await encryptEntry(entry, accountKey, protection);
+  const locked = await decryptEntry(stored, accountKey);
+
+  assert.equal(locked.title, entry.title);
+  assert.equal(locked.date, entry.date);
+  assert.equal(locked.content, undefined);
+  assert.equal(locked.protection.key, undefined);
+  await assert.rejects(decryptData(locked.protection.encryptedContent, accountKey));
+  await assert.rejects(unlockPrivateEntry(locked, 'wrong password'));
+  assert.equal((await unlockPrivateEntry(locked, ' ')).content, entry.content);
 });
 
 test('rejects decrypted payloads with an invalid entry shape', async () => {
